@@ -17,6 +17,7 @@ ryst-board = { path = "../ryst-board" }
 ryst-mail = { path = "../ryst-mail" }
 ryst-chat = { path = "../ryst-chat" }
 ryst-edit = { path = "../ryst-edit" }
+ryst-msg = { path = "../ryst-msg" }
 time.workspace = true
 tokio.workspace = true
 serde.workspace = true

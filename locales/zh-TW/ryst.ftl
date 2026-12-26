@@ -43,7 +43,7 @@ article-list-title = { $board }：{ $count } 篇
 article-list-empty = 這個看板沒有文章。
 article-missing = 正文檔案讀不出來。
 
-list-hint = Enter 下一頁，數字進入，p 發文，m 信箱，x 聊天室，q 返回
+list-hint = Enter 下一頁，數字進入，p 發文，m 信箱，x 聊天室，M 訊息，N 閱讀，q 返回
 read-hint = 空白鍵下一頁，r 回覆，d 刪除，E 修改，q 返回
 
 # 刪帖/改帖（只有作者本人；版主刪帖走 M3 的權限層）
@@ -110,3 +110,11 @@ chat-help-d = /d            看站點時間
 chat-time = { $time }
 edit-status = 【 】【   】 Ctrl-W 存盤 Ctrl-Q 放棄 狀態 [Ins][{ $row },{ $col }] 時間【{ $time }】
 edit-abort-ask = 正文改過了，確定放棄？（y 放棄，其他鍵繼續編輯）
+msg-to = 送訊息給（直接回車放棄）：
+msg-body = 訊息內容（直接回車放棄，最多 79 個漢字）：
+msg-sent = 訊息已送給 { $user }
+msg-failed = 訊息沒送出去：{ $error }
+msg-user-missing = 沒有這個帳號：{ $user }
+msg-none = 沒有未讀訊息。
+msg-header = { $user } 給你的訊息（{ $time }）：
+msg-unread = 有 { $count } 條未讀訊息（N 閱讀）

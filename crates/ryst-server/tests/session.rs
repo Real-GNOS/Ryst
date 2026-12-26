@@ -1185,3 +1185,77 @@ async fn two_sessions_chat_in_the_same_room() {
     a.send("/b\r").await;
     a.expect("版面列表").await;
 }
+
+/// 站内讯息：两个会话互发，收件人在版面列表看到未读、`N` 读一条、磁盘上是
+/// `msgindex`/`msgindex2`/`msgcontent` 三个文件（40 字节头）。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn message_between_two_sessions() {
+    let dir = tempdir("msg");
+    let bbshome = fixture(&dir, 0x1122_3344, false);
+    add_user(&bbshome, b"ahui", 0x2233_4455, "secret");
+    let (addr, listener) = start(&dir, bbshome.clone()).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut sender = Client::connect(addr).await;
+    sender.expect("测试站").await;
+    sender.send("\r").await;
+    sender.login("ahui", "secret").await;
+    sender.expect("版面列表").await;
+
+    sender.send("M\r").await;
+    sender.expect("送讯息给").await;
+    sender.send("test\r").await;
+    sender.expect("讯息内容").await;
+    sender.send("晚上一起看内核邮件列表\r").await;
+    sender.expect("讯息已送给 test").await;
+    sender.send("\r").await;
+
+    // 收件人：版面列表多一行未读提示。
+    let mut reader = Client::connect(addr).await;
+    reader.expect("测试站").await;
+    reader.send("\r").await;
+    reader.login("test", "secret").await;
+    reader.expect("有 1 条未读讯息").await;
+
+    reader.send("N\r").await;
+    reader.expect("ahui 给你的讯息").await;
+    reader.expect("晚上一起看内核邮件列表").await;
+    reader.send("\r").await;
+    // 读完就没有了。
+    reader.send("N\r").await;
+    reader.expect("没有未读讯息").await;
+    reader.send("\r").await;
+
+    // 磁盘：三个文件，头 40 字节，正文 GBK。
+    let home = bbshome.join("home/T/test");
+    assert_eq!(
+        std::fs::metadata(home.join("msgindex")).unwrap().len(),
+        4 + 40
+    );
+    let unread = std::fs::metadata(home.join("msgindex2")).unwrap();
+    let bytes = std::fs::read(home.join("msgindex2")).unwrap();
+    assert_eq!(unread.len(), 4 + 40);
+    let mut raw = [0u8; 4];
+    raw.copy_from_slice(&bytes[0..4]);
+    assert_eq!(i32::from_le_bytes(raw), 1, "读完之后已读位置应为 1");
+    let head = ryst_msg::MsgHead::from_bytes(&bytes[4..]).unwrap();
+    assert_eq!(head.id, "ahui");
+    assert!(!head.sent);
+    assert_eq!(head.mode, 2);
+    let content = std::fs::read(home.join("msgcontent")).unwrap();
+    let text = ryst_board::decode_gbk(&content);
+    assert_eq!(text, "晚上一起看内核邮件列表");
+
+    // 发件人自己那份是 `sent = 1` 的副本，不算未读。
+    let mine = bbshome.join("home/A/ahui");
+    assert_eq!(
+        std::fs::metadata(mine.join("msgindex")).unwrap().len(),
+        4 + 40
+    );
+    assert!(!mine.join("msgindex2").exists());
+}

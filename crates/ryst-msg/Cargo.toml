@@ -1,0 +1,16 @@
+[package]
+name = "ryst-msg"
+description = "站内讯息（MSG）：libythtbbs/msg.c 的 msgindex/msgindex2/msgcontent 磁盘格式"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ryst-records = { path = "../ryst-records" }
+ryst-board = { path = "../ryst-board" }
+encoding_rs.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

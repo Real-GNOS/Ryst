@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["crates/ryst-i18n", "crates/ryst-records", "crates/ryst-board", "crates/ryst-mail",
-    "crates/ryst-chat", "crates/ryst-edit",
+    "crates/ryst-chat", "crates/ryst-edit", "crates/ryst-msg",
     "crates/ryst-tui", "crates/ryst-telnet", "crates/ryst-server", "crates/ryst-cli"]
 
 [workspace.package]
@@ -26,6 +26,7 @@ md-5 = "0.10"
 fs2 = "0.4"
 encoding_rs = "0.8"
 toml = "0.8"
+tempfile = "3"
 
 [profile.release]
 lto = "thin"

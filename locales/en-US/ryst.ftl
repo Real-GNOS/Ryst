@@ -45,7 +45,7 @@ article-list-title = { $board }: { $count } posts
 article-list-empty = This board has no posts.
 article-missing = The post body cannot be read.
 
-list-hint = Enter = next page, number = open, p = post, m = mail, x = chat, q = back
+list-hint = Enter = next page, number = open, p = post, m = mail, x = chat, M = message, N = read, q = back
 read-hint = Space = next page, r = reply, d = delete, E = edit, q = back
 
 # Delete / edit (author only; moderator delete lands with the M3 permission layer)
@@ -112,3 +112,11 @@ chat-help-d = /d            show the site time
 chat-time = { $time }
 edit-status = 【 】【   】 Ctrl-W save Ctrl-Q abort state [Ins][{ $row },{ $col }] time【{ $time }】
 edit-abort-ask = The body changed. Really abort? (y aborts, any other key keeps editing)
+msg-to = Send a message to (Enter to cancel):
+msg-body = Message text (Enter to cancel, up to 79 CJK characters):
+msg-sent = Message sent to { $user }
+msg-failed = Message not sent: { $error }
+msg-user-missing = No such account: { $user }
+msg-none = No unread messages.
+msg-header = Message from { $user } ({ $time }):
+msg-unread = { $count } unread message(s) (N to read)

@@ -150,6 +150,22 @@ pub struct SessionText {
     pub edit_status: String,
     /// 编辑器放弃确认。
     pub edit_abort_ask: String,
+    /// 讯息收件人提示。
+    pub msg_to: String,
+    /// 讯息正文提示。
+    pub msg_body: String,
+    /// 讯息发出模板，`{user}`。
+    pub msg_sent: String,
+    /// 讯息发送失败模板，`{error}`。
+    pub msg_failed: String,
+    /// 收件人不存在模板，`{user}`。
+    pub msg_user_missing: String,
+    /// 没有未读讯息。
+    pub msg_none: String,
+    /// 讯息头模板，`{user}` / `{time}`。
+    pub msg_header: String,
+    /// 未读讯息计数，`{count}`。
+    pub msg_unread: String,
     /// 发帖成功模板，`{filetime}`。
     pub post_ok: String,
     /// 发帖失败模板，`{error}`。
@@ -269,6 +285,17 @@ impl SessionText {
                 ])),
             ),
             edit_abort_ask: i18n.text("edit-abort-ask", None),
+            msg_to: i18n.text("msg-to", None),
+            msg_body: i18n.text("msg-body", None),
+            msg_sent: i18n.text("msg-sent", Some(&placeholder("user"))),
+            msg_failed: i18n.text("msg-failed", Some(&placeholder("error"))),
+            msg_user_missing: i18n.text("msg-user-missing", Some(&placeholder("user"))),
+            msg_none: i18n.text("msg-none", None),
+            msg_header: i18n.text(
+                "msg-header",
+                Some(&args(&[("user", "{user}"), ("time", "{time}")])),
+            ),
+            msg_unread: i18n.text("msg-unread", Some(&placeholder("count"))),
             post_ok: i18n.text("post-ok", Some(&placeholder("filetime"))),
             post_failed: i18n.text("post-failed", Some(&placeholder("error"))),
             post_guest: i18n.text("post-guest", None),
@@ -702,6 +729,10 @@ where
             if unread > 0 {
                 lines.push(text.fill(&text.mail_unread, &[("count", &unread.to_string())]));
             }
+            let messages = ryst_msg::Inbox::new(site.root(), &user.userid).unread();
+            if messages > 0 {
+                lines.push(text.fill(&text.msg_unread, &[("count", &messages.to_string())]));
+            }
         }
         // 版面列表的固定占行（标题两行 + 列名 + 提示行 + 可能的未读行）不参与翻页，
         // 否则第 24 行会被挤掉——YTHT 也是一屏 `BBS_PAGESIZE` 条。
@@ -740,6 +771,16 @@ where
         }
         if entry.is_empty() {
             page = (page + 1) % pages;
+            continue;
+        }
+        // `M` / `N` 必须**先**判、且区分大小写：下面的 `eq_ignore_ascii_case("m")`
+        // 会把 `M` 当成信箱（踩过）。
+        if entry == "M" {
+            compose_message(conn, site, text, user).await?;
+            continue;
+        }
+        if entry == "N" {
+            read_messages(conn, site, text, user).await?;
             continue;
         }
         if entry.eq_ignore_ascii_case("m") {
@@ -1951,6 +1992,102 @@ where
 
 /// 发帖交互：标题 + 多行正文（单独一行 `.` 结束），成功后写盘并给回执。
 #[allow(clippy::too_many_arguments)]
+/// 一条讯息的时间：`Dec 26 16:07`（`ctime()` 的前 12 个字符）。
+fn msg_clock(seconds: i64) -> String {
+    let Ok(stamp) = time::OffsetDateTime::from_unix_timestamp(seconds) else {
+        return String::new();
+    };
+    let offset = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
+    let local = stamp.to_offset(offset);
+    let format =
+        time::macros::format_description!("[month repr:short] [day padding:space] [hour]:[minute]");
+    local.format(&format).unwrap_or_default()
+}
+
+/// 发一条站内讯息（`sendmsg.c` 的 `s_msg()`）：收件人 → 正文 → 投递。
+///
+/// 原版正文可以 `Ctrl+Q` 换行、并且回显在屏幕中间；这里收一行、走编辑器之外的
+/// 单行输入（正文上限 `MAX_MSG_SIZE` 由 `ryst-msg` 截断）。
+async fn compose_message<S>(
+    conn: &mut Conn<S>,
+    site: &Site,
+    text: &SessionText,
+    user: &SessionUser,
+) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    if user.guest {
+        conn.draw(std::slice::from_ref(&text.mail_guest)).await?;
+        let _ = conn.read_byte().await?;
+        return Ok(());
+    }
+    conn.draw(std::slice::from_ref(&text.msg_to)).await?;
+    let Some(line) = conn.read_line(true).await? else {
+        return Ok(());
+    };
+    let to = String::from_utf8_lossy(&trim(&line)).into_owned();
+    if to.is_empty() {
+        return Ok(());
+    }
+    // 只能发给真实帐号（原版 `getuser()` 也是先查帐号再谈别的）。
+    let exists = PasswdFile::open(site.root().join(".PASSWDS"))
+        .ok()
+        .and_then(|file| find_user(&file, to.as_bytes()).map(|_| ()))
+        .is_some();
+    if !exists {
+        let message = text.fill(&text.msg_user_missing, &[("user", &to)]);
+        conn.draw(&[message]).await?;
+        let _ = conn.read_byte().await?;
+        return Ok(());
+    }
+
+    conn.draw(std::slice::from_ref(&text.msg_body)).await?;
+    let Some(line) = conn.read_line(true).await? else {
+        return Ok(());
+    };
+    let body = String::from_utf8_lossy(&trim(&line)).into_owned();
+    if body.is_empty() {
+        return Ok(());
+    }
+    let _guard = ryst_records::lock::PasswdLock::acquire(site.root()).ok();
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let message = match ryst_msg::deliver(site.root(), &user.userid, &to, &body, now) {
+        Ok(_) => text.fill(&text.msg_sent, &[("user", &to)]),
+        Err(error) => text.fill(&text.msg_failed, &[("error", &error.to_string())]),
+    };
+    conn.draw(&[message, text.enter_hint.clone()]).await?;
+    let _ = conn.read_byte().await?;
+    Ok(())
+}
+
+/// 读未读讯息（`r_msg2()`）：一条一屏，读完自动推进 `msgindex2` 的已读位置。
+async fn read_messages<S>(
+    conn: &mut Conn<S>,
+    site: &Site,
+    text: &SessionText,
+    user: &SessionUser,
+) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let inbox = ryst_msg::Inbox::new(site.root(), &user.userid);
+    let Some((head, body)) = inbox.next_unread() else {
+        conn.draw(std::slice::from_ref(&text.msg_none)).await?;
+        let _ = conn.read_byte().await?;
+        return Ok(());
+    };
+    let mut lines = vec![text.fill(
+        &text.msg_header,
+        &[("user", &head.id), ("time", &msg_clock(head.time))],
+    )];
+    lines.extend(wrap_body(&body, conn.cols));
+    lines.push(text.enter_hint.clone());
+    conn.draw(&lines).await?;
+    let _ = conn.read_byte().await?;
+    Ok(())
+}
+
 /// 编辑器读键的结果。
 enum Input {
     /// 一个语义键。

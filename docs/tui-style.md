@@ -28,7 +28,8 @@ telnet 最终是给人用的：屏幕上的每一列位置、每一个标记字�
 | 2 | `编号  未 讨论区名称   V类别                         管理员       文章  人气` | `ytht::board_header()` |
 | 3… | 每个版面一行 | `ytht::BoardRow` |
 | (可选) | `<n> 封未读信件` | Fluent `mail-unread-line`，插在列名行之前 |
-| 末行 | `回车下一页，数字进入，p 发帖，m 信箱，q 返回` | Fluent `list-hint` |
+| (可选) | `有 <n> 条未读讯息（N 阅读）` | Fluent `msg-unread`，插在信件行之后 |
+| 末行 | `回车下一页，数字进入，p 发帖，m 信箱，x 聊天室，M 讯息，N 阅读，q 返回` | Fluent `list-hint` |
 
 列定义（cell 列号，0 起，整行 75 cell）：
 

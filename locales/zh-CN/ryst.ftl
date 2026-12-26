@@ -44,7 +44,7 @@ article-list-title = { $board }：{ $count } 篇
 article-list-empty = 这个版面没有文章。
 article-missing = 正文文件读不出来。
 
-list-hint = 回车下一页，数字进入，p 发帖，m 信箱，x 聊天室，q 返回
+list-hint = 回车下一页，数字进入，p 发帖，m 信箱，x 聊天室，M 讯息，N 阅读，q 返回
 read-hint = 空格下一页，r 回复，d 删除，E 修改，q 返回
 
 # 删帖/改帖（只有作者本人；版主删帖走 M3 的权限层）
@@ -111,3 +111,11 @@ chat-help-d = /d            看站点时间
 chat-time = { $time }
 edit-status = 【 】【   】 Ctrl-W 存盘 Ctrl-Q 放弃 状态 [Ins][{ $row },{ $col }] 时间【{ $time }】
 edit-abort-ask = 正文改过了，确定放弃？（y 放弃，其他键继续编辑）
+msg-to = 送讯息给（直接回车放弃）：
+msg-body = 讯息内容（直接回车放弃，最多 79 个汉字）：
+msg-sent = 讯息已送给 { $user }
+msg-failed = 讯息没送出去：{ $error }
+msg-user-missing = 没有这个帐号：{ $user }
+msg-none = 没有未读讯息。
+msg-header = { $user } 给你的讯息（{ $time }）：
+msg-unread = 有 { $count } 条未读讯息（N 阅读）
