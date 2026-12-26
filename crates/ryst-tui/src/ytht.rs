@@ -10,7 +10,8 @@
 //!
 //! 与原版的差别（有意为之，逐条写在 `docs/tui-style.md`）：
 //!
-//! - 去 SGR 颜色：YTHT 用 `\033[1;44m` 底色高亮表头，Ryst 先只保证列宽与字符一致。
+//! - 颜色：`render()` 出纯文本（版式契约、黄金比对用），`render_styled()` 在纯文本上
+//!   按列区间叠 SGR（见 [`crate::sgr`]）。两者共用同一份排版代码，不会漂。
 //! - 日期只有 `Mmm DD`：`makedatestar()` 后面还跟 7 格星星（`staravg50`/`hasvoted`），
 //!   投票数据还没有，星星位留空。
 //! - 未读列恒 `◇`：YTHT 的未读是每个用户自己的 `brc`，Ryst 还没有 per-user 已读位图。
@@ -173,6 +174,33 @@ impl BoardRow<'_> {
         s.push_str(&field_right(&self.score.to_string(), 6));
         s
     }
+
+    /// 同 [`Self::render`]，但按列叠色：编号青、版名绿、标题白。
+    #[must_use]
+    pub fn render_styled(&self) -> String {
+        use crate::sgr;
+        use boardcol::*;
+        crate::sgr::paint_spans(
+            &self.render(),
+            &[
+                (0, INDEX_W, sgr::INDEX),
+                (NAME, NAME + NAME_W, sgr::BOARD),
+                (LABEL + 4, LABEL + LABEL_W, sgr::TITLE),
+            ],
+        )
+    }
+}
+
+/// 版面列表表头，带颜色（整行蓝底白字，`boards.c:491`）。
+#[must_use]
+pub fn board_header_styled() -> String {
+    crate::sgr::paint(crate::sgr::HEADER, &board_header())
+}
+
+/// 文章列表表头，带颜色。
+#[must_use]
+pub fn article_header_styled(board_title: &str) -> String {
+    crate::sgr::paint(crate::sgr::HEADER, &article_header(board_title))
 }
 
 /// 文章列表表头。
@@ -228,6 +256,22 @@ impl ArticleRow<'_> {
         s.push_str(&field(self.title, TITLE_W));
         s
     }
+
+    /// 同 [`Self::render`]，但按列叠色：编号青、作者黄、未读点红、标题白。
+    #[must_use]
+    pub fn render_styled(&self) -> String {
+        use crate::sgr;
+        use articlecol::*;
+        crate::sgr::paint_spans(
+            &self.render(),
+            &[
+                (0, 4, sgr::INDEX),
+                (OWNER, OWNER + OWNER_W, sgr::OWNER),
+                (MARK, MARK + 1, sgr::UNREAD),
+                (TITLE, TITLE + TITLE_W, sgr::TITLE),
+            ],
+        )
+    }
 }
 
 /// 信箱列表的列位置（`mail.c` 的 `mailtitle()` / `maildoent()`）。
@@ -260,6 +304,10 @@ pub mod mailcol {
 
 /// 信箱列表表头（`mailtitle()`）：`编号   发信者       日  期  标  题`。
 #[must_use]
+pub fn mail_header_styled() -> String {
+    crate::sgr::paint(crate::sgr::HEADER, &mail_header())
+}
+
 pub fn mail_header() -> String {
     use mailcol::*;
     let mut s = String::new();
@@ -318,6 +366,28 @@ impl MailRow<'_> {
         pad_to(&mut s, TITLE);
         s.push_str(&field(self.title, TITLE_W));
         s
+    }
+
+    /// 渲染成带颜色的一行（列位置与 [`Self::render`] 完全一致）。
+    ///
+    /// 配色照 `src/boards.c` / `src/mail.c`：编号青、`X`/`N` 红、发信者黄、标题亮白。
+    #[must_use]
+    pub fn render_styled(&self) -> String {
+        use crate::sgr;
+        use mailcol::*;
+        let plain = self.render();
+        let mut spans: Vec<(usize, usize, &'static str)> = vec![
+            (INDEX, INDEX + 4, sgr::INDEX),
+            (OWNER, OWNER + OWNER_W, sgr::OWNER),
+            (TITLE, TITLE + TITLE_W, sgr::TITLE),
+        ];
+        if self.deleted {
+            spans.push((DEL, DEL + 1, sgr::UNREAD));
+        }
+        if !self.read {
+            spans.push((STATUS, STATUS + 1, sgr::UNREAD));
+        }
+        sgr::paint_spans(&plain, &spans)
     }
 }
 

@@ -34,9 +34,14 @@ fn fixture(dir: &Path, salt: i32, des: bool) -> PathBuf {
         vec![0u8; 168],
     )
     .unwrap();
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
     let mut user = UserRec {
         userid: StrField::new(b"test"),
         salt,
+        // 首次登录设成“现在”：`countexp()` 里的注册天数才是 0，
+        // 等级恒为「新手上路」，黄金不会随日期漂。
+        firstlogin: now,
+        lastlogin: now,
         ..UserRec::default()
     };
     if des {
@@ -212,7 +217,7 @@ async fn login_board_list_article_and_quit() {
     client.send("\r").await;
     client.login("test", "secret").await;
 
-    client.expect("欢迎，test。").await;
+    client.expect("欢迎，test（新手上路）").await;
     client.expect("版面列表（1 个）").await;
     client.expect("Test").await;
     // GBK 标题必须被解成中文，而不是乱码。
@@ -346,7 +351,7 @@ async fn wrong_password_is_reported_and_retry_works() {
     client.send("test\r").await;
     client.expect("口令").await;
     client.send("secret\r").await;
-    client.expect("欢迎，test。").await;
+    client.expect("欢迎，test（新手上路）").await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -750,13 +755,61 @@ async fn style_is_locked() {
 /// 版式是锁定接口（`AGENTS.md` §1.4）：改动必须同一提交改实现、`docs/tui-style.md`
 /// 与这里，三级一起过。
 #[track_caller]
+/// 剥掉 SGR（与 `ryst_tui::sgr::strip` 同一语义，测试里不依赖 crate 内部）。
+fn strip_ansi(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut it = text.chars();
+    while let Some(ch) = it.next() {
+        if ch == '\x1b' {
+            let mut clone = it.clone();
+            if clone.next() == Some('[') {
+                let mut ok = false;
+                for next in clone.by_ref() {
+                    if next == 'm' {
+                        ok = true;
+                        break;
+                    }
+                    if !next.is_ascii_digit() && next != ';' {
+                        break;
+                    }
+                }
+                if ok {
+                    it = clone;
+                    continue;
+                }
+            }
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// 逐行去尾空 + 去尾部空行：两侧必须用同一把尺子，否则"表头行尾补白"
+/// 这种发送层的细节会把版式比对弄成假红。
+fn tidy(text: &str) -> String {
+    text.lines()
+        .map(str::trim_end)
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim_end()
+        .to_owned()
+}
+
 fn check_golden(name: &str, screen: &str) {
+    // 黄金锁的是**版式**（列位置），不是颜色：先把 SGR 剥掉再比。
+    // 颜色另有 `colors_are_locked` 守着，这样“只改颜色”不会被误判成版式回归。
+    let screen = strip_ansi(screen);
+    let screen = screen.as_str();
     let update = std::env::var("RYST_GOLDEN_UPDATE").is_ok();
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join(name);
     if update {
-        std::fs::write(&path, screen).unwrap();
+        // 逐行 trim_end 再写：行尾补白是发送层的事，不该进黄金（否则改颜色会因
+        // 尾随空格产生噪音 diff）；但屏幕行数要留着，它本身是版式的一部分。
+        // 逐行 trim 但保留屏幕行数：24 行本身就是版式的一部分。
+        let cleaned: Vec<&str> = screen.lines().map(str::trim_end).collect();
+        std::fs::write(&path, format!("{}\n", cleaned.join("\n"))).unwrap();
         return;
     }
     let expected = std::fs::read_to_string(&path).unwrap_or_else(|_| {
@@ -765,14 +818,66 @@ fn check_golden(name: &str, screen: &str) {
             path.display()
         )
     });
-    assert_eq!(
-        screen.trim_end(),
-        expected.trim_end(),
-        "版式变了：{name}\n--- 实际 ---\n{screen}\n--- 期望 ---\n{expected}"
-    );
+    let got = tidy(screen);
+    let want = tidy(&expected);
+    if got != want {
+        let at = got
+            .chars()
+            .zip(want.chars())
+            .position(|(a, b)| a != b)
+            .unwrap_or_else(|| got.chars().count().min(want.chars().count()));
+        panic!(
+            "版式变了：{name}（首个差异 @{at}）\n实际 {:?}\n期望 {:?}",
+            got.chars().skip(at).take(40).collect::<String>(),
+            want.chars().skip(at).take(40).collect::<String>()
+        );
+    }
 }
 
 /// 读帖页 `E` 改帖：同 `filetime` 重写正文与标题，`.DIR` 记录里的标题跟着变。
+/// 颜色是**另一层**契约：版式锁的是列位置（上面 `style_is_locked` 剥掉 SGR 后逐字节比），
+/// 这里锁的是 SGR 本身。两处都改才算改版式，见 `docs/tui-style.md` §11。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn colors_are_locked() {
+    let dir = tempdir("colors");
+    let bbshome = fixture(&dir, 0x1122_3344, false);
+    let (addr, listener) = start(&dir, bbshome).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut client = Client::connect(addr).await;
+    client.expect("测试站").await;
+    client.send("\r").await;
+    client.login("test", "secret").await;
+
+    client.expect("版面列表（1 个）").await;
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    let boards = last_frame(&client.seen);
+    // 表头：`boards.c:491` 的 `\033[1;44;37m`（这里写成 1;37;44，等价）。
+    assert!(boards.contains("\x1b[1;37;44m"), "表头缺蓝底：{boards:?}");
+    // 版名绿、编号青、提示行绿。
+    assert!(boards.contains("\x1b[1;32m"), "版名/提示缺绿：{boards:?}");
+    assert!(boards.contains("\x1b[1;36m"), "编号缺青：{boards:?}");
+    // 每段都要复位，不能把颜色漏到下一行。
+    assert!(boards.contains("\x1b[m"), "缺复位序列：{boards:?}");
+
+    client.send("1\r").await;
+    client.expect("测试版：2 篇").await;
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    let articles = last_frame(&client.seen);
+    assert!(
+        articles.contains("\x1b[1;37;44m"),
+        "文章表头缺蓝底：{articles:?}"
+    );
+    assert!(articles.contains("\x1b[1;33m"), "作者缺黄：{articles:?}");
+    assert!(articles.contains("\x1b[1;31m"), "未读点缺红：{articles:?}");
+    assert!(articles.contains("\x1b[1;37m"), "标题缺白：{articles:?}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn edit_own_article_from_reader() {
     let dir = tempdir("edit");
@@ -930,9 +1035,12 @@ fn add_user(bbshome: &Path, userid: &[u8], salt: i32, password: &str) {
     std::fs::write(&path, bytes).unwrap();
     let mut passwd = PasswdFile::open(&path).unwrap();
     let index = passwd.len() - 1;
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
     let mut rec = UserRec {
         userid: StrField::new(userid),
         salt,
+        firstlogin: now,
+        lastlogin: now,
         ..UserRec::default()
     };
     rec.passwd = hash_password(salt, password.as_bytes());

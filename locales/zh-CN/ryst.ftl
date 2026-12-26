@@ -35,7 +35,7 @@ login-userid = 用户名（直接回车＝游客）：
 login-password = 口令：
 login-failed = 没有这个用户，或者口令不对。
 login-des = 这个账号用的是老的 DES 口令，Ryst 还没支持；请找站长改口令。
-login-welcome = 欢迎，{ $user }。
+login-welcome = 欢迎，{ $user }（{ $level }）。
 guest-name = 游客
 
 board-list-title = 版面列表（{ $count } 个）
@@ -142,3 +142,24 @@ talk-pager-off = 对方呼叫器已关闭
 chatd-start = 聊天服务器监听 { $listen }，四个房间占 { $port }–{ $last }
 elevate-ask = 当前不是 root，正在用 sudo 提权……
 elevate-failed = 提权失败：{ $error }
+
+# 等级（libythtbbs/user.c 的 cuserexp/cperf 文案）
+level-exp-none = 没等级
+level-exp-newbie = 新手上路
+level-exp-ordinary = 一般站友
+level-exp-intermediate = 中级站友
+level-exp-senior = 高级站友
+level-exp-veteran = 老站友
+level-exp-elder = 长老级
+level-exp-founder = 本站元老
+level-exp-legend = 开国大老
+level-perf-none = 没等级
+level-perf-hurry-up = 赶快加油
+level-perf-trying = 努力中
+level-perf-decent = 还不错
+level-perf-good = 很好
+level-perf-honours = 优等生
+level-perf-excellent = 太优秀了
+level-perf-pillar = 本站支柱
+level-perf-deity = 神～～
+level-perf-robot = 机器人！

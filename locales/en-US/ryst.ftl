@@ -36,7 +36,7 @@ login-userid = User name (empty = guest):
 login-password = Password:
 login-failed = No such user, or wrong password.
 login-des = This account still uses the old DES password. Ryst does not support it yet; ask the admin to reset it.
-login-welcome = Welcome, { $user }.
+login-welcome = Welcome, { $user } ({ $level }).
 guest-name = guest
 
 board-list-title = Boards ({ $count })
@@ -143,3 +143,24 @@ talk-pager-off = That user turned the pager off
 chatd-start = Chat server on { $listen }; four rooms on { $port }-{ $last }
 elevate-ask = Not root; re-running under sudo...
 elevate-failed = Elevation failed: { $error }
+
+# 等级（libythtbbs/user.c 的 cuserexp/cperf 文案）
+level-exp-none = no level
+level-exp-newbie = newcomer
+level-exp-ordinary = regular
+level-exp-intermediate = intermediate
+level-exp-senior = senior
+level-exp-veteran = veteran
+level-exp-elder = elder
+level-exp-founder = site founder
+level-exp-legend = founding legend
+level-perf-none = no level
+level-perf-hurry-up = step it up
+level-perf-trying = getting there
+level-perf-decent = not bad
+level-perf-good = good
+level-perf-honours = honours
+level-perf-excellent = outstanding
+level-perf-pillar = pillar of the site
+level-perf-deity = divine
+level-perf-robot = a robot!

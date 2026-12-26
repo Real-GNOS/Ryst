@@ -15,6 +15,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 pub mod pager;
+pub mod sgr;
 pub mod ytht;
 
 pub use pager::{Pager, PagerKey};
@@ -256,6 +257,10 @@ pub fn truncate_cells(text: &str, cols: usize) -> String {
 /// 全屏重绘时每行定长可以省掉“清到行尾”的转义序列，也让逐行 diff 的测试好写。
 #[must_use]
 pub fn fit_cells(text: &str, cols: usize) -> String {
+    if text.contains('\x1b') {
+        // 带 SGR 的行不能按字节宽截断，交给 `sgr` 走"ESC 不占格"的路径。
+        return sgr::fit_styled(text, cols);
+    }
     let mut out = truncate_cells(text, cols);
     let width = cell_width(&out);
     out.push_str(&" ".repeat(cols.saturating_sub(width)));

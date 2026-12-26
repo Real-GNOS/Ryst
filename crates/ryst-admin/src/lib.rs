@@ -12,9 +12,11 @@
 //! 依赖方向（`AGENTS.md` §2.1）：`ryst-records ← ryst-admin ← ryst-server`。
 //! 这一层**不碰会话、不碰 TUI**，只回答"这个人能不能干这件事"。
 
+pub mod level;
 pub mod master;
 pub mod perms;
 
+pub use level::{ExpLevel, NO_LEVEL, PerfLevel, exp, exp_level, life, perf, perf_level};
 pub use master::{board_master_of, masters_of};
 pub use perms::{
     PERM_ACBOARD, PERM_ACCOUNTS, PERM_ADMINMENU, PERM_ANNOUNCE, PERM_ARBITRATE, PERM_BASIC,

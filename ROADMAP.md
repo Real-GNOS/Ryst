@@ -145,6 +145,12 @@ M2 刻意顺延（写进未做项，不是遗漏）：编辑器区块选择/剪�
 ### M3 — 站务与对外接入（P5 + P6，约 6,000 行）
 
 - [ ] `ryst-admin`：版主/站务权限、投票、封禁（`killer.c`）、站内信公告、`station.c` 站务菜单
+  - [x] **TUI 颜色**：`ryst-tui::sgr` 照抄 `boards.c` 的 SGR（表头蓝底亮白、编号青、作者黄、
+        未读/删除红、快捷键绿），渲染分两层（纯文本 + 按 cell 列叠 SGR），`fit_cells` 见 `ESC`
+        自动走 `fit_styled`；`colors_are_locked` 锁色，黄金剥 SGR 后仍逐字节守版式（`docs/tui-style.md` §11）
+  - [x] **等级系统**：`ryst-admin::level` 逐字照抄 `countexp/countperf/countlife` +
+        `cuserexp/cperf` 阈值，9 档经验 + 10 档表现，Fluent 19 条三语文案，
+        `login-welcome` 带 `{ $level }`（见 `docs/records/level.md`）
   - [x] `ryst-admin` 权限位：`permissions.h` 的 31 个 `PERM_*` + 10 个组合掩码，`USERPERM()` 零通配，
         `tools/perm_probe.c` 实测、`tests/perms.rs` 逐值钉死（见 `docs/records/perms.md`）
   - [x] 版主判定 `board_master_of()`：`.BOARDS` 的 `bm[16][13]`，空槽不判主、字节比较

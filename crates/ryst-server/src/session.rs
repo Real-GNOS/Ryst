@@ -55,6 +55,10 @@ pub struct SessionText {
     /// 游客显示名。
     pub guest_name: String,
     /// 版面列表标题模板，`{count}`。
+    /// 经验头衔 9 档（`ExpLevel` 的判别值当下标）。
+    pub exp_levels: [String; 9],
+    /// 表现评语 10 档（`PerfLevel` 的判别值当下标）。
+    pub perf_levels: [String; 10],
     pub board_list_title: String,
     /// 站点没有版面。
     pub board_list_empty: String,
@@ -250,8 +254,37 @@ impl SessionText {
             login_password: i18n.text("login-password", None),
             login_failed: i18n.text("login-failed", None),
             login_des: i18n.text("login-des", None),
-            welcome: i18n.text("login-welcome", Some(&placeholder("user"))),
+            welcome: {
+                // 两个占位（用户名 + 等级）都要先被 Fluent 渲染成字面量 `{name}`。
+                let mut args = fluent_bundle::FluentArgs::new();
+                args.set("user", "{user}");
+                args.set("level", "{level}");
+                i18n.text("login-welcome", Some(&args))
+            },
             guest_name: i18n.text("guest-name", None),
+            exp_levels: [
+                i18n.text("level-exp-none", None),
+                i18n.text("level-exp-newbie", None),
+                i18n.text("level-exp-ordinary", None),
+                i18n.text("level-exp-intermediate", None),
+                i18n.text("level-exp-senior", None),
+                i18n.text("level-exp-veteran", None),
+                i18n.text("level-exp-elder", None),
+                i18n.text("level-exp-founder", None),
+                i18n.text("level-exp-legend", None),
+            ],
+            perf_levels: [
+                i18n.text("level-perf-none", None),
+                i18n.text("level-perf-hurry-up", None),
+                i18n.text("level-perf-trying", None),
+                i18n.text("level-perf-decent", None),
+                i18n.text("level-perf-good", None),
+                i18n.text("level-perf-honours", None),
+                i18n.text("level-perf-excellent", None),
+                i18n.text("level-perf-pillar", None),
+                i18n.text("level-perf-deity", None),
+                i18n.text("level-perf-robot", None),
+            ],
             board_list_title: i18n.text("board-list-title", Some(&placeholder("count"))),
             board_list_empty: i18n.text("board-list-empty", None),
             article_list_title: i18n.text(
@@ -417,6 +450,7 @@ fn placeholder(name: &'static str) -> fluent_bundle::FluentArgs<'static> {
         "listen" => "{listen}",
         "port" => "{port}",
         "last" => "{last}",
+        "level" => "{level}",
         _ => "{value}",
     };
     args(&[(name, literal)])
@@ -589,6 +623,8 @@ pub struct SessionUser {
     pub guest: bool,
     /// `.PASSWDS` 里的 `userec.userlevel`，权限位见 `ryst_admin::perms`。
     pub userlevel: u32,
+    /// 登录那一刻算出来的经验头衔（`countexp()` + `cuserexp()`）。
+    pub level: ryst_admin::ExpLevel,
 }
 
 /// 站点身份信息（发信头里的 `MY_BBS_NAME` / `MY_BBS_DOMAIN`）。
@@ -680,6 +716,7 @@ where
                 nick: text.guest_name.clone(),
                 guest: true,
                 userlevel: 0,
+                level: ryst_admin::ExpLevel::None,
             }));
         }
 
@@ -715,6 +752,10 @@ where
                     nick: ryst_board::decode_gbk(record.username.as_bytes()),
                     guest: false,
                     userlevel: record.userlevel,
+                    level: ryst_admin::exp_level(ryst_admin::exp(
+                        &record,
+                        time::OffsetDateTime::now_utc().unix_timestamp(),
+                    )),
                 }));
             }
             PasswordCheck::Wrong => {
@@ -798,12 +839,18 @@ where
             .map(|header| ryst_board::decode_gbk(header.title_bytes()))
             .collect();
         let mut lines = vec![
-            text.fill(&text.welcome, &[("user", &display)]),
+            text.fill(
+                &text.welcome,
+                &[
+                    ("user", &display),
+                    ("level", &text.exp_levels[user.level as usize]),
+                ],
+            ),
             text.fill(
                 &text.board_list_title,
                 &[("count", &names.len().to_string())],
             ),
-            ytht::board_header(),
+            ytht::board_header_styled(),
         ];
         if !user.guest {
             // 有未读信就在版面列表上顶一行，省得每次都要进信箱才知道（YTHT 顶栏同款）。
@@ -837,10 +884,10 @@ where
                     score: 0,
                     unread: false,
                 }
-                .render(),
+                .render_styled(),
             );
         }
-        lines.push(text.list_hint.clone());
+        lines.push(ryst_tui::sgr::paint(ryst_tui::sgr::KEY, &text.list_hint));
         conn.draw(&lines).await?;
 
         let line = match read_command_paged(conn, talks, &user.userid).await? {
@@ -941,7 +988,7 @@ where
                     &text.article_list_title,
                     &[("board", &title), ("count", &articles.len().to_string())],
                 ),
-                ytht::article_header(&title),
+                ytht::article_header_styled(&title),
             ];
             let rows = conn.rows.saturating_sub(lines.len() + 1).max(1);
             let pages = articles.len().div_ceil(rows);
@@ -965,10 +1012,10 @@ where
                         kind,
                         attached: article.has_attachment(),
                     }
-                    .render(),
+                    .render_styled(),
                 );
             }
-            lines.push(text.list_hint.clone());
+            lines.push(ryst_tui::sgr::paint(ryst_tui::sgr::KEY, &text.list_hint));
             conn.draw(&lines).await?;
         }
 
@@ -1457,7 +1504,7 @@ where
                         ("unread", &unread.to_string()),
                     ],
                 ),
-                ytht::mail_header(),
+                ytht::mail_header_styled(),
             ];
             let start = page * rows;
             for (offset, mail) in mails.iter().rev().skip(start).take(rows).enumerate() {
@@ -1474,10 +1521,13 @@ where
                         deleted: mail.header.is_deleted(),
                         attached: mail.header.has_attachment(),
                     }
-                    .render(),
+                    .render_styled(),
                 );
             }
-            lines.push(text.mail_list_hint.clone());
+            lines.push(ryst_tui::sgr::paint(
+                ryst_tui::sgr::KEY,
+                &text.mail_list_hint,
+            ));
             conn.draw(&lines).await?;
         }
         let pages = mails.len().div_ceil(rows).max(1);

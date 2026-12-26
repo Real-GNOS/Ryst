@@ -34,7 +34,7 @@ login-userid = 使用者名稱（直接按 Enter＝訪客）：
 login-password = 密碼：
 login-failed = 沒有這個使用者，或者密碼不對。
 login-des = 這個帳號用的是舊的 DES 密碼，Ryst 還沒支援；請找站長改密碼。
-login-welcome = 歡迎，{ $user }。
+login-welcome = 歡迎，{ $user }（{ $level }）。
 guest-name = 訪客
 
 board-list-title = 看板列表（{ $count } 個）
@@ -141,3 +141,24 @@ talk-pager-off = 對方呼叫器已關閉
 chatd-start = 聊天伺服器監聽 { $listen }，四個房間佔 { $port }–{ $last }
 elevate-ask = 目前不是 root，正在用 sudo 提權……
 elevate-failed = 提權失敗：{ $error }
+
+# 等级（libythtbbs/user.c 的 cuserexp/cperf 文案）
+level-exp-none = 沒等級
+level-exp-newbie = 新手上路
+level-exp-ordinary = 一般站友
+level-exp-intermediate = 中級站友
+level-exp-senior = 高級站友
+level-exp-veteran = 老站友
+level-exp-elder = 長老級
+level-exp-founder = 本站元老
+level-exp-legend = 開國大老
+level-perf-none = 沒等級
+level-perf-hurry-up = 趕快加油
+level-perf-trying = 努力中
+level-perf-decent = 還不錯
+level-perf-good = 很好
+level-perf-honours = 優等生
+level-perf-excellent = 太優秀了
+level-perf-pillar = 本站支柱
+level-perf-deity = 神～～
+level-perf-robot = 機器人！
