@@ -45,8 +45,8 @@ YTHT 最后一个上游提交是 2014 年前后的 2008-08-23 版快照，`lytsi
 - [x] `ryst-i18n`：Fluent 加载、locale 协商、**三语漂移测试**
 - [x] `locales/{zh-CN,en-US,zh-TW}/ryst.ftl`
 - [x] `AGENTS.md`（开发契约）、本文件
-- [ ] `docs/records/` 记录格式逆向笔记（`PASSWD`、`USEREC`、`.DIR`、`.BOARDS` 字段表）
-- [ ] `docs/deps.md` 依赖登记表
+- [x] `docs/records/` 记录格式逆向笔记（`.PASSWDS`/`.BOARDS`/`.DIR` 逐字段表 + `abi.md` 实测偏移 + `tools/abi_probe.c`）
+- [x] `docs/deps.md` 依赖登记表
 
 验收：`cargo test --workspace` 绿；`cargo run -p ryst-cli -- --lang zh-TW` 三种语言文案正确输出。
 
