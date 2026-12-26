@@ -32,12 +32,13 @@ target/release/ryst serve              # 启动服务端
 |---|---|---|
 | `/etc/ryst/config` | 唯一配置文件（TOML） | 用内置默认值启动并 warn |
 | `/etc/ryst/banner` | 登录标语（UTF-8 纯文本，改完不重启即生效） | 回退到 i18n 文案 |
+| `/etc/ryst/bbshome` | 站点数据（YTHT 目录树），默认值；可用 `bbshome =` 改到别处 | 启动失败 |
 
 配置文件示例：
 
 ```toml
 # /etc/ryst/config
-bbshome = "/home/bbs"
+bbshome = "/etc/ryst/bbshome"   # 默认值；放到 /var/lib/ryst 也行
 listen  = "0.0.0.0:23"
 lang    = "zh-CN"
 ```

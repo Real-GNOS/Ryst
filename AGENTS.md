@@ -45,13 +45,14 @@ CI（`.github/workflows/ci.yml`）只跑这四条。任何一条红，不允许�
 |---|---|---|
 | `/etc/ryst/config` | 唯一配置文件，TOML（`serde` + `toml`） | 用内置默认值启动，并 `tracing::warn!` 一条，不退出 |
 | `/etc/ryst/banner` | 登录标语，纯文本 UTF-8，纯展示 | 回退到 Fluent 消息 `ryst-banner`（该 key 在 M0.5 补进三语 ftl） |
-| `bbshome`（站点数据） | YTHT 目录树，**只读格式契约** | 必须存在，缺失即启动失败 |
+| `/etc/ryst/bbshome`（站点数据） | YTHT 目录树，**只读格式契约**；默认值就是 `/etc/ryst/bbshome`，可在 `config` 里用 `bbshome = "…"` 改到别处 | 默认路径下的 `.PASSWDS` 不存在即启动失败；显式配置的路径缺失同样失败 |
 
 规则：
 
 - 配置优先级：命令行参数 > `/etc/ryst/config` > 内置默认。任何配置项都要有默认值，让空配置能起来。
 - `/etc/ryst/banner` 每次登录时按 `mtime` 检查重读，改完不需要重启；内容按 **cell 宽度**折行（80 列），不截断、不做 GBK 转换（文件就是 UTF-8）。
 - banner 文案**不许**写进代码或 `locales/*.ftl` 作为唯一来源；ftl 里的 `ryst-banner` 只是兜底。
+- `bbshome` 默认 `/etc/ryst/bbshome`（和 `config`、`banner` 同一个 `/etc/ryst/` 根下）。按 FHS 数据放 `/etc` 不规范，这里接受这个代价换取「一个目录搬走整站」；要放到 `/var/lib/ryst` 之类的位置，在 `config` 里显式写 `bbshome` 即可，代码只认配置值。
 - 配置里不存站点数据路径以外的敏感项；口令、密钥不进 `/etc/ryst/config`（后续用 root-only 的独立文件）。
 - 本节路径是一份公开契约：写进 README，改路径等于破坏用户部署，必须走大版本。
 

@@ -54,7 +54,7 @@ YTHT 最后一个上游提交是 2014 年前后的 2008-08-23 版快照，`lytsi
 
 - [ ] `ryst-server`（lib，不产 bin）：`serve(config)` 装配 i18n + 监听器骨架，接受连接后只打印 banner 再断开
 - [ ] `ryst-cli` 产出的 bin 固定叫 **`ryst`**，入口子命令 `ryst serve`；无子命令时打印用法
-- [ ] 配置层：`/etc/ryst/config`（TOML，`serde`+`toml`，缺失用默认值 + warn）、`--config` 覆盖
+- [ ] 配置层：`/etc/ryst/config`（TOML，`serde`+`toml`，缺失用默认值 + warn）、`--config` 覆盖；`bbshome` 默认 `/etc/ryst/bbshome`，可被配置改写
 - [ ] banner：`/etc/ryst/banner` 按 mtime 热重读、按 cell 宽度折到 80 列、缺失回退 `ryst-banner`
 - [ ] 部署文档进 README（路径是公开契约，见 AGENTS.md §2.2）
 
