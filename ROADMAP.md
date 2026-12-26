@@ -145,6 +145,11 @@ M2 刻意顺延（写进未做项，不是遗漏）：编辑器区块选择/剪�
 ### M3 — 站务与对外接入（P5 + P6，约 6,000 行）
 
 - [ ] `ryst-admin`：版主/站务权限、投票、封禁（`killer.c`）、站内信公告、`station.c` 站务菜单
+  - [x] `ryst-admin` 权限位：`permissions.h` 的 31 个 `PERM_*` + 10 个组合掩码，`USERPERM()` 零通配，
+        `tools/perm_probe.c` 实测、`tests/perms.rs` 逐值钉死（见 `docs/records/perms.md`）
+  - [x] 版主判定 `board_master_of()`：`.BOARDS` 的 `bm[16][13]`，空槽不判主、字节比较
+  - [x] 接线：读帖页 `d` 允许本版版主/站长删别人的帖（进 `.DELETED`，作者自删仍进 `.JUNK`）
+  - [ ] 站务菜单 `station.c`、投票、封禁（依赖 M3 的 utmp 与使用者列表）
 - [ ] `ryst-ssh`：`russh` 接入，与 telnet 共用会话层
 - [ ] `ryst-http`：`axum` 只读 Web（版面列表、文章阅读）
 - [ ] 迁移工具 `ryst-migrate`：`site/bbsconfig` → `/etc/ryst/config`，旧密码哈希 → argon2 惰性升级

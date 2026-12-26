@@ -25,6 +25,7 @@ cargo run -p ryst-cli -- --lang zh-TW
 | `ryst-board` | 版面表、文章列表、正文读取（GBK→UTF-8）、发帖/回复落盘、`bcache` 语义 | 完成（M1 + M2 发帖） |
 | `ryst-mail` | 站内信件：`mail/<X>/<userid>/.DIR` + `M.<filetime>.A`（`mail.c` 等价），收发/读/回信/删信/未读 | 完成（M2 通信） |
 | `ryst-tui` | 80×24 cell 屏、全角续格、grapheme 断行、翻页器 | 完成（版式与输出未做） |
+| `ryst-admin` | `userlevel` 权限位（`permissions.h`）、版主判定（`.BOARDS` 的 `bm[]`） | 完成 |
 | `ryst-telnet` | `IAC` 协商、`NAWS`/`TTYPE` | 完成 |
 | `ryst-server` | 配置、banner 热重载、监听、会话循环（登录→版面→文章→正文→发帖/回复→站内信） | 完成（M1 + M2 前半） |
 | `ryst-cli` | 产 bin `ryst`；`serve`、`servchat`、`--check <bbshome>`、`--dump <bbshome>`（互操作清单） | 完成 |

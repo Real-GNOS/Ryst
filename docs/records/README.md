@@ -14,6 +14,7 @@ Ryst 的不变式 ① 是「磁盘格式只读不破」。要守住它，先把 
 | `<board>/.DIR` | `struct fileheader` | `libythtbbs/article.h:5` | 128 | [dir.md](dir.md) |
 | 正文 `M.<t>.A` | 无结构，纯字节 | `libythtbbs/article.c:9` | 变长 | [dir.md](dir.md) |
 | `home/<X>/<uid>/friends`、`rejects` | `struct override` | `libythtbbs/user.h:76` | 53 | [overrides.md](overrides.md) |
+| `userec.userlevel` 位 | `#define PERM_*` | `libythtbbs/permissions.h:4` | 32 位 | [perms.md](perms.md) |
 | —— | 探针原始输出 | —— | —— | [abi.md](abi.md) |
 
 早期提纲里写的 `bbshome/PASSWD`、`.DIR` 的「偏移索引」都不对，已按实测改正：

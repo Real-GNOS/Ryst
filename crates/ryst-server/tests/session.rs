@@ -1405,3 +1405,81 @@ async fn blacklist_blocks_talk_and_message() {
     client.expect("对方已经拒收你的呼叫").await;
     client.send("\r").await;
 }
+
+/// 把 `userid` 挂到 `Test` 版第 0 个版主位（`bm[0]`，13 字节）。
+fn make_board_master(bbshome: &Path, userid: &[u8]) {
+    let path = bbshome.join(".BOARDS");
+    let mut table = BoardTable::open(&path).unwrap();
+    let mut board = table.get(0).unwrap();
+    board.bm[0] = [0; ryst_records::board::BM_LEN];
+    board.bm[0][..userid.len()].copy_from_slice(userid);
+    table.set(0, &board).unwrap();
+    table.save().unwrap();
+}
+
+/// 版主删别人的帖：`article.c cancelpost()` 允许本版版主，`board.c` 把记录打
+/// `FH_DEL` 并追加进 `.DELETED`（作者自删才进 `.JUNK`）。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn board_master_can_delete_someone_elses_article() {
+    let dir = tempdir("deletebymaster");
+    let bbshome = fixture(&dir, 0x5566_7788, false);
+    make_board_master(&bbshome, b"test");
+    let (addr, listener) = start(&dir, bbshome.clone()).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut client = Client::connect(addr).await;
+    client.expect("测试站").await;
+    client.send("\r").await;
+    client.login("test", "secret").await;
+    client.expect("版面列表").await;
+    client.send("1\r").await;
+    client.expect("测试版：2 篇").await;
+    client.send("1\r").await;
+    client.expect("hello from article 1000").await;
+
+    // 作者是 yin，不是 test；版主身份把这一步放行。
+    client.send("d").await;
+    client.expect("删除文章").await;
+    client.send("y").await;
+    client.expect("已删除").await;
+
+    // `.DELETED` 里应当多出一条 `yin` 的记录；`.JUNK` 不该被碰。
+    let deleted = std::fs::read(bbshome.join("boards/Test/.DELETED")).unwrap_or_default();
+    assert!(
+        deleted.len() >= 128,
+        "版主删帖应进 .DELETED，实得 {} 字节",
+        deleted.len()
+    );
+    assert!(!bbshome.join("boards/Test/.JUNK").exists());
+}
+
+/// 普通用户仍然删不掉别人的帖——权限层不能把门开成所有人都进。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn non_master_still_denied() {
+    let dir = tempdir("deleteplain");
+    let bbshome = fixture(&dir, 0x1234_5678, false);
+    let (addr, listener) = start(&dir, bbshome).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut client = Client::connect(addr).await;
+    client.expect("测试站").await;
+    client.send("\r").await;
+    client.login("test", "secret").await;
+    client.expect("版面列表").await;
+    client.send("1\r").await;
+    client.expect("测试版：2 篇").await;
+    client.send("1\r").await;
+    client.expect("hello from article 1000").await;
+    client.send("d").await;
+    client.expect("只能删除自己的文章").await;
+}

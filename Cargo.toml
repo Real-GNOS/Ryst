@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["crates/ryst-i18n", "crates/ryst-records", "crates/ryst-board", "crates/ryst-mail",
-    "crates/ryst-chat", "crates/ryst-edit", "crates/ryst-msg",
+    "crates/ryst-chat", "crates/ryst-admin", "crates/ryst-edit", "crates/ryst-msg",
     "crates/ryst-tui", "crates/ryst-telnet", "crates/ryst-server", "crates/ryst-cli"]
 
 [workspace.package]

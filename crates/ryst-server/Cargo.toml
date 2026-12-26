@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+ryst-admin = { path = "../ryst-admin" }
 ryst-i18n = { path = "../ryst-i18n" }
 ryst-telnet = { path = "../ryst-telnet" }
 ryst-tui = { path = "../ryst-tui" }

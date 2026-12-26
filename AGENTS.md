@@ -153,7 +153,7 @@ board-read-denied-prefix = 你没有阅读
 - `edition = "2024"`，`rustfmt` 默认配置，不做个人风格化。
 - `#![deny(unsafe_code)]`：需要 `unsafe` 的（如 `mmap` 读大索引）单独建 `*-sys` crate，逐处写 `// SAFETY:` 说明。
 - 库 crate 错误用 `thiserror` 定义 `enum`，禁止 `Box<dyn Error>` 穿越 crate 边界；服务端路径禁止 `unwrap()`/`expect()`，测试里允许。
-- 一个 crate 一个职责，crate 之间只能单向依赖：`ryst-records` ← `ryst-board` ← `ryst-mail`/`ryst-tui` ← `ryst-telnet`/`ryst-ssh` ← `ryst-server` ← `ryst-cli`；`ryst-edit` 独立（只依赖 `unicode-width`），被 `ryst-server` 使用（见 §2.1）。反向依赖用 trait 定义在更底层的 crate。
+- 一个 crate 一个职责，crate 之间只能单向依赖：`ryst-records` ← `ryst-board` ← `ryst-mail`/`ryst-tui` ← `ryst-telnet`/`ryst-ssh` ← `ryst-server` ← `ryst-cli`；`ryst-records` ← `ryst-admin` ← `ryst-server`（权限位与版主判定，不碰会话与 TUI）；`ryst-edit` 独立（只依赖 `unicode-width`），被 `ryst-server` 使用（见 §2.1）。反向依赖用 trait 定义在更底层的 crate。
 - 公开 API 必须有文档注释，包含一条能跑的例子（`cargo test --doc` 覆盖）。
 - 不写"以后可能用到"的抽象。YAGNI 优先于 DRY。
 

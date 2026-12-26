@@ -587,6 +587,8 @@ pub struct SessionUser {
     pub nick: String,
     /// 游客：能看不能发。
     pub guest: bool,
+    /// `.PASSWDS` 里的 `userec.userlevel`，权限位见 `ryst_admin::perms`。
+    pub userlevel: u32,
 }
 
 /// 站点身份信息（发信头里的 `MY_BBS_NAME` / `MY_BBS_DOMAIN`）。
@@ -677,6 +679,7 @@ where
                 userid: String::new(),
                 nick: text.guest_name.clone(),
                 guest: true,
+                userlevel: 0,
             }));
         }
 
@@ -711,6 +714,7 @@ where
                     userid: String::from_utf8_lossy(record.userid.as_bytes()).into_owned(),
                     nick: ryst_board::decode_gbk(record.username.as_bytes()),
                     guest: false,
+                    userlevel: record.userlevel,
                 }));
             }
             PasswordCheck::Wrong => {
@@ -1960,13 +1964,16 @@ where
         }
         let owned = ryst_board::author_of(article) == user.userid;
         if byte == b'd' || byte == b'D' {
-            // `article.c cancelpost()`：只能删自己的（版主删帖在 M3 的权限层里）。
+            // `article.c cancelpost()` 的权限：作者本人，或本版版主，或站长。
+            // 版主删的帖子进 `.DELETED`，作者自删进 `.JUNK`（`board.c cancelpost()`）。
             if user.guest {
                 conn.draw(std::slice::from_ref(&text.article_guest)).await?;
                 let _ = conn.read_byte().await?;
                 continue;
             }
-            if !owned {
+            let perms = ryst_admin::Perms::new(user.userlevel);
+            let master = perms.sysop() || ryst_admin::board_master_of(board.header(), &user.userid);
+            if !owned && !master {
                 conn.draw(std::slice::from_ref(&text.article_delete_denied))
                     .await?;
                 let _ = conn.read_byte().await?;

@@ -1,0 +1,11 @@
+[package]
+name = "ryst-admin"
+description = "站务权限：userlevel 位（libythtbbs/permissions.h）与版主判定（.BOARDS 的 bm[]）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ryst-records = { path = "../ryst-records" }
