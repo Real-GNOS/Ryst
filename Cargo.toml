@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/ryst-i18n", "crates/ryst-records", "crates/ryst-tui", "crates/ryst-telnet", "crates/ryst-server", "crates/ryst-cli"]
+members = ["crates/ryst-i18n", "crates/ryst-records", "crates/ryst-board", "crates/ryst-tui", "crates/ryst-telnet", "crates/ryst-server", "crates/ryst-cli"]
 
 [workspace.package]
 version = "0.1.0"
@@ -19,6 +19,9 @@ unicode-width = "0.2"
 unicode-segmentation = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "macros"] }
 serde = { version = "1", features = ["derive"] }
+md-5 = "0.10"
+fs2 = "0.4"
+encoding_rs = "0.8"
 toml = "0.8"
 
 [profile.release]

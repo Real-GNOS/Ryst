@@ -30,3 +30,21 @@ ryst-banner-fallback = 欢迎来到 Ryst。
 cli-usage = 用法：ryst serve [--config 路径] [--listen 地址]；ryst --check bbshome 只读自检。
 serve-start = 启动 Ryst：bbshome={ $path }，监听 { $listen }
 serve-failed = 启动失败：{ $error }
+
+login-userid = 用户名（直接回车＝游客）：
+login-password = 口令：
+login-failed = 没有这个用户，或者口令不对。
+login-des = 这个账号用的是老的 DES 口令，Ryst 还没支持；请找站长改口令。
+login-welcome = 欢迎，{ $user }。
+guest-name = 游客
+
+board-list-title = 版面列表（{ $count } 个）
+board-list-empty = 站点还没有版面。
+article-list-title = { $board }：{ $count } 篇
+article-list-empty = 这个版面没有文章。
+article-missing = 正文文件读不出来。
+
+list-hint = 回车下一页，数字进入，q 返回
+read-hint = 空格下一页，q 返回
+site-error = 站点数据读不出来：{ $error }
+enter-hint = 按任意键继续

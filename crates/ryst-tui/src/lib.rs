@@ -233,3 +233,30 @@ pub fn wrap_cells(text: &str, cols: usize) -> Vec<String> {
 pub fn cell_width(text: &str) -> usize {
     text.width()
 }
+
+/// 按 cell 宽度截断，**不补空格**。列表行、标题栏用它，避免长标题把整行挤出去。
+#[must_use]
+pub fn truncate_cells(text: &str, cols: usize) -> String {
+    let mut out = String::new();
+    let mut width = 0usize;
+    for grapheme in text.graphemes(true) {
+        let w = grapheme.width();
+        if width + w > cols {
+            break;
+        }
+        out.push_str(grapheme);
+        width += w;
+    }
+    out
+}
+
+/// 截断到 `cols` 再用空格补满，得到**恰好 `cols` 格**的一行。
+///
+/// 全屏重绘时每行定长可以省掉“清到行尾”的转义序列，也让逐行 diff 的测试好写。
+#[must_use]
+pub fn fit_cells(text: &str, cols: usize) -> String {
+    let mut out = truncate_cells(text, cols);
+    let width = cell_width(&out);
+    out.push_str(&" ".repeat(cols.saturating_sub(width)));
+    out
+}

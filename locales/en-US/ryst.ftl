@@ -31,3 +31,21 @@ ryst-banner-fallback = Welcome to Ryst.
 cli-usage = Usage: ryst serve [--config PATH] [--listen ADDR]; ryst --check bbshome for a read-only check.
 serve-start = Starting Ryst: bbshome={ $path }, listening on { $listen }
 serve-failed = Start failed: { $error }
+
+login-userid = User name (empty = guest):
+login-password = Password:
+login-failed = No such user, or wrong password.
+login-des = This account still uses the old DES password. Ryst does not support it yet; ask the admin to reset it.
+login-welcome = Welcome, { $user }.
+guest-name = guest
+
+board-list-title = Boards ({ $count })
+board-list-empty = This site has no boards yet.
+article-list-title = { $board }: { $count } posts
+article-list-empty = This board has no posts.
+article-missing = The post body cannot be read.
+
+list-hint = Enter = next page, number = open, q = back
+read-hint = Space = next page, q = back
+site-error = Cannot read the site data: { $error }
+enter-hint = Press any key to continue

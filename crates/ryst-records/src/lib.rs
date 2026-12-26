@@ -10,8 +10,11 @@ compile_error!("YTHT 的磁盘记录是小端布局，Ryst 不支持大端目标
 
 pub mod article;
 pub mod board;
+pub mod crypt;
+pub mod lock;
 pub mod passwd;
 pub mod sizebyte;
+pub mod userdata;
 
 pub use article::{
     ArticleHeader, FH_1984, FH_ANNOUNCE, FH_ATTACHED, FH_DANGEROUS, FH_DEL, FH_DIGEST, FH_HIDE,
@@ -19,7 +22,10 @@ pub use article::{
     FH_SYSMAIL,
 };
 pub use board::{BMNUM, BoardHeader};
+pub use crypt::{MD5LEN, PasswordCheck, check_password, hash_password, new_salt};
+pub use lock::PasswdLock;
 pub use passwd::{Abi, PasswdFile, UserRec};
+pub use userdata::{USERDATA_LEN, UserData, load_userdata, save_userdata, userdata_path};
 
 use thiserror::Error;
 

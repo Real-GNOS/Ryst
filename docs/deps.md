@@ -14,7 +14,10 @@
 | `tokio` | 1 | `smth_sshbbsd` 的 select 循环 + telnet 会话 | 每连接一个任务、accept 不阻塞、超时读 NAWS；自己写 epoll 循环等于重造有 bug 的轮子。features 只要 `rt-multi-thread,net,io-util,time,macros` |
 | `serde` | 1 | `site/bbsconfig` 的手写解析 | `/etc/ryst/config` 是 TOML，derive 是标准做法 |
 | `toml` | 0.8 | 同上 | 与 `serde` 配套，同功能不再引第二套 TOML 库 |
+| `md-5` | 0.10 | `ythtlib/md5.c` 的 `MD5Init/Update/Final` | `.PASSWDS` 里的老口令是 `md5(le32(salt) ++ pw)`，必须逐位复现才能让老账号登得上；RustCrypto 的实现是唯一被广泛审计的选择 |
+| `fs2` | 0.4 | `lock_passwd()` 的 `flock(LOCK_EX)` | `#![deny(unsafe_code)]` 下不能直接调 `libc::flock`；`fs2` 就是这层薄封装，没有更小的替代（`rustix` 体积大且要开 feature） |
+| `encoding_rs` | 0.8 | `convcode.c`/`gbk` 转码 | 站点数据全是 GBK，显示层必须转 UTF-8；自己写 GBK 表既不可能正确也没必要 |
 
 待引入（首次使用时登记）：
 
-`bytes`、`crossterm`、`encoding_rs`、`memchr`、`regex`、`memmap2`、`byteorder`、`walkdir`、`tempfile`、`parking_lot`、`dashmap`、`russh`、`axum`、`askama`、`time`、`tracing`、`tracing-subscriber`、`argon2`、`des`、`md-5`、`data-encoding`、`flate2`、`anyhow`。
+`bytes`、`crossterm`、`memchr`、`regex`、`memmap2`、`byteorder`、`walkdir`、`tempfile`、`parking_lot`、`dashmap`、`russh`、`axum`、`askama`、`time`、`tracing`、`tracing-subscriber`、`argon2`、`des`、`data-encoding`、`flate2`、`anyhow`。

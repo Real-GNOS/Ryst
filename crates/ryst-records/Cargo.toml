@@ -9,3 +9,5 @@ repository.workspace = true
 
 [dependencies]
 thiserror.workspace = true
+md-5.workspace = true
+fs2.workspace = true

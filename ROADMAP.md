@@ -64,15 +64,18 @@ YTHT 最后一个上游提交是 2014 年前后的 2008-08-23 版快照，`lytsi
 
 ### M1 — 只读登录（P1 + P2 前半，约 5,000 行）
 
-- [x] `ryst-records`：`.PASSWDS`（168/128 双 ABI 探测）、`.BOARDS`、`.DIR` 读写 + `sizebyte` 逐项移植（全仓 53 个测试绿）
-- [ ] `ryst-records`：`USEREC/` 每用户文件、`bcache` 缓存、站内锁（`flock` 语义）
+- [x] `ryst-records`：`.PASSWDS`（168/128 双 ABI 探测）、`.BOARDS`、`.DIR` 读写 + `sizebyte` 逐项移植
+- [x] `ryst-records`：口令 `md5(le32(salt) ++ pw)`（`crypt.c:551`，三态结果含 DES 拒绝）、`home/<X>/<uid>/userdata`（256 B，写 `newuserdata` 再 rename）、`.PASSWDS.lock` 的 `flock` 语义（`fs2`）
+- [ ] `ryst-records`：`bcache` 缓存（`src/bcache.c` 835 行，M1 收尾）
+- [x] `ryst-board`：`.BOARDS` → 版面、`.DIR` → 文章列表（跳过全零洞）、`.DIR` 槽位 → 正文文件、GBK→UTF-8
 - [x] `ryst-tui`：80×24 cell 缓冲、全角/续格、grapheme 断行、翻页器（空格整屏留一行重叠、`j/k`、`g/G`、`q`）
 - [ ] `ryst-tui`：版面列表/文章列表的固定版式、转义序列输出（`crossterm` 只做适配，不接管布局）
 - [x] `ryst-telnet`：`IAC` 状态机、`ECHO`/`SGA`/`TTYPE`/`NAWS`、`IAC IAC` 转义、跨 read 拼接
-- [ ] `ryst-telnet`：会话循环（接 `ryst-server`，M0.5 之后）
-- [ ] 登录 → 主菜单 → 进版面 → 读一篇文章 → 退出
+- [x] 会话循环（`ryst-server/src/session.rs`）：banner → 登录（三次机会、游客、DES 明确拒绝）→ 版面列表 → 文章列表 → 正文分页 → 退出；列表页 `q` 免回车
+- [x] 上屏编码统一 UTF-8（站点数据照旧 GBK，显示前转换）；GBK 上屏留到 M3 的站点编码选项
 
 验收：用真实 `bbshome` 快照登录已有账号；读出的文章正文与 YTHT 原程序逐字节一致。
+现状：合成站点（168 B `.PASSWDS` + `.BOARDS` + `.DIR` + `M.<t>.A`）已端到端跑通，**真实快照尚未验**。
 
 ### M2 — 发帖与通信（P3 + P4，约 9,500 行）
 

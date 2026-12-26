@@ -29,3 +29,21 @@ ryst-banner-fallback = 歡迎來到 Ryst。
 cli-usage = 用法：ryst serve [--config 路徑] [--listen 位址]；ryst --check bbshome 唯讀自檢。
 serve-start = 啟動 Ryst：bbshome={ $path }，監聽 { $listen }
 serve-failed = 啟動失敗：{ $error }
+
+login-userid = 使用者名稱（直接按 Enter＝訪客）：
+login-password = 密碼：
+login-failed = 沒有這個使用者，或者密碼不對。
+login-des = 這個帳號用的是舊的 DES 密碼，Ryst 還沒支援；請找站長改密碼。
+login-welcome = 歡迎，{ $user }。
+guest-name = 訪客
+
+board-list-title = 看板列表（{ $count } 個）
+board-list-empty = 站點還沒有看板。
+article-list-title = { $board }：{ $count } 篇
+article-list-empty = 這個看板沒有文章。
+article-missing = 正文檔案讀不出來。
+
+list-hint = Enter 下一頁，數字進入，q 返回
+read-hint = 空白鍵下一頁，q 返回
+site-error = 站點資料讀不出來：{ $error }
+enter-hint = 按任意鍵繼續

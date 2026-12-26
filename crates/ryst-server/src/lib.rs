@@ -3,8 +3,8 @@
 //! 这是一个 **lib crate，不产 bin**（`AGENTS.md` §2.1）：用户看到的可执行文件只有
 //! `ryst`，由 `ryst-cli` 产出，`ryst serve` 调 `ryst_server::serve()`。
 //!
-//! M0.5 的行为刻意做小：连上来先协商 telnet 选项，把 banner 画成 80×24 屏幕，
-//! 等一个按键就断开。会话循环（登录、版面列表、翻页）属于 M1 之后。
+//! M1 起这里装配的是真正的会话：协商 telnet 选项 → 画 banner → 登录 →
+//! 版面列表 → 文章列表 → 读文章（`session.rs`）。
 //!
 //! 部署契约见 `AGENTS.md` §2.2：
 //!
@@ -17,12 +17,16 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use ryst_board::Site;
 use ryst_i18n::I18n;
-use ryst_telnet::{Event, TelnetCodec};
 use ryst_tui::{Cell, Screen, wrap_cells};
 use thiserror::Error;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+
+use tokio::net::TcpListener;
+
+pub mod session;
+
+pub use session::{SessionText, run_session};
 
 /// 默认配置文件路径。
 pub const CONFIG_PATH: &str = "/etc/ryst/config";
@@ -254,43 +258,27 @@ fn draw_banner(screen: &mut Screen, lines: &[String]) {
     }
 }
 
-/// 会话：协商 telnet 选项，画 banner，等一个按键就断开。
-async fn handle(mut stream: TcpStream, mut banner: Banner, hint: String) {
-    let mut codec = TelnetCodec::new();
-    let _ = stream.write_all(&codec.greeting()).await;
+/// 连接入口：交给会话循环（`session::run_session`）。
+///
+/// 这里不再自己做协商与 banner：它们和登录、分页共用同一条流上的输入队列，
+/// 拆成两处会重复读字节，把客户端发的第一行吃掉。
+async fn handle(stream: tokio::net::TcpStream, banner: Banner, site: Site, text: SessionText) {
+    let _ = session::run_session(stream, site, text, banner).await;
+}
 
-    // 先给客户端 300ms 把 NAWS/TTYPE 发过来；拿不到就按 80×24 兜底。
-    let mut buf = [0u8; 512];
-    let mut collected: Vec<Event> = Vec::new();
-    if let Ok(Ok(n)) =
-        tokio::time::timeout(std::time::Duration::from_millis(300), stream.read(&mut buf)).await
-    {
-        collected.extend(codec.feed(&buf[..n]));
-        let replies = codec.take_replies();
-        if !replies.is_empty() {
-            let _ = stream.write_all(&replies).await;
-        }
-    }
-
-    let (cols, rows) = (usize::from(codec.cols()), usize::from(codec.rows()));
-    let mut screen = Screen::new(cols, rows);
-    match banner.lines(cols) {
-        Some(lines) => draw_banner(&mut screen, &lines),
-        // banner 文件缺失：回退到 i18n 文案（M0.5 的兜底路径）。
-        None => draw_banner(&mut screen, &wrap_cells(&hint, cols)),
-    }
-    let mut out = String::new();
-    for row in 0..rows {
-        out.push_str(&screen.line(row));
-        // telnet 的行结束必须是 CRLF：只发 LF 时不少客户端会“阶梯式”排版。
-        out.push_str("\r\n");
-    }
-    let _ = stream.write_all(out.as_bytes()).await;
-    let _ = stream.flush().await;
-
-    // 等一个按键（超时 30s 由客户端行为决定，这里不挂死连接）。
-    let _ = tokio::time::timeout(std::time::Duration::from_secs(30), stream.read(&mut buf)).await;
-    let _ = stream.shutdown().await;
+/// 加载 i18n 并把每连接文案一次渲染好。
+///
+/// 单独成一个**同步**函数的原因：`I18n` 内部持有 `fluent-bundle` 的 `type_map`，
+/// 不是 `Send`。只要它出现在 `async fn` 的函数体里，rustc 就会把整个 future 判成
+/// `!Send`，`tokio::spawn(serve_on(..))` 直接编译不过。把它挡在 async 之外，
+/// future 里就只剩下 `String`。
+fn load_session_text(
+    locales_dir: &std::path::Path,
+    lang: &str,
+) -> Result<SessionText, ServerError> {
+    let i18n =
+        I18n::load(locales_dir, lang).map_err(|error| ServerError::I18n(error.to_string()))?;
+    Ok(SessionText::from_i18n(&i18n))
 }
 
 /// 在已绑定的监听器上跑服务（测试用这个注入临时端口）。
@@ -301,21 +289,16 @@ pub async fn serve_on(listener: TcpListener, config: Config) -> Result<(), Serve
     } else {
         config.locales_dir.clone()
     };
-    let i18n = match I18n::load(&locales_dir, &config.lang) {
-        Ok(i18n) => i18n,
-        Err(error) => return Err(ServerError::I18n(error.to_string())),
-    };
-    let hint = i18n.text("ryst-banner-fallback", None);
-    // I18n 内部持有 non-Send 的 Fluent bundle；连接处理要能 spawn 到多线程运行时，
-    // 所以这里必须把它丢掉，别让 accept 循环跨 await 持有它。
-    drop(i18n);
+    let text = load_session_text(&locales_dir, &config.lang)?;
     let banner = Banner::new(config.banner.clone());
+    let site = Site::new(config.bbshome.clone());
 
     loop {
         let (stream, _peer) = listener.accept().await?;
         let banner = banner.clone();
-        let hint = hint.clone();
-        tokio::spawn(async move { handle(stream, banner, hint).await });
+        let text = text.clone();
+        let site = site.clone();
+        tokio::spawn(async move { handle(stream, banner, site, text).await });
     }
 }
 

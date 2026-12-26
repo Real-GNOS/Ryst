@@ -11,6 +11,9 @@ repository.workspace = true
 ryst-i18n = { path = "../ryst-i18n" }
 ryst-telnet = { path = "../ryst-telnet" }
 ryst-tui = { path = "../ryst-tui" }
+ryst-records = { path = "../ryst-records" }
+fluent-bundle.workspace = true
+ryst-board = { path = "../ryst-board" }
 tokio.workspace = true
 serde.workspace = true
 toml.workspace = true

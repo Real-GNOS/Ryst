@@ -1,0 +1,13 @@
+[package]
+name = "ryst-board"
+description = "Read-only board/article browsing on top of ryst-records: board list, per-board .DIR, article bodies"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ryst-records = { path = "../ryst-records" }
+thiserror.workspace = true
+encoding_rs.workspace = true
