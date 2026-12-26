@@ -369,6 +369,7 @@ name = "ryst-board"
 version = "0.1.0"
 dependencies = [
  "encoding_rs",
+ "fs2",
  "ryst-records",
  "thiserror 2.0.24",
 ]

@@ -45,7 +45,13 @@ article-list-title = { $board }: { $count } posts
 article-list-empty = This board has no posts.
 article-missing = The post body cannot be read.
 
-list-hint = Enter = next page, number = open, q = back
-read-hint = Space = next page, q = back
+list-hint = Enter = next page, number = open, p = post, q = back
+read-hint = Space = next page, r = reply, q = back
 site-error = Cannot read the site data: { $error }
 enter-hint = Press any key to continue
+post-title = Subject:
+post-body = Body (a single "." ends it):
+post-ok = Posted, filetime={ $filetime }. Press any key
+post-failed = Post failed: { $error }. Press any key
+post-guest = Guests cannot post. Press any key
+reply-prefix = Re:

@@ -11,3 +11,4 @@ repository.workspace = true
 ryst-records = { path = "../ryst-records" }
 thiserror.workspace = true
 encoding_rs.workspace = true
+fs2.workspace = true

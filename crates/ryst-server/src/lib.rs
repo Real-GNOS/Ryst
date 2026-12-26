@@ -26,7 +26,7 @@ use tokio::net::TcpListener;
 
 pub mod session;
 
-pub use session::{SessionText, run_session};
+pub use session::{SessionText, SessionUser, SiteInfo, run_session};
 
 /// 默认配置文件路径。
 pub const CONFIG_PATH: &str = "/etc/ryst/config";
@@ -83,6 +83,10 @@ pub struct Config {
     pub banner: PathBuf,
     /// locale 目录；空串表示用仓库内 `locales/`（开发态）。
     pub locales_dir: PathBuf,
+    /// 站点名，写进发信头（YTHT 的 `MY_BBS_NAME`）。
+    pub site_name: String,
+    /// 站点域名（YTHT 的 `MY_BBS_DOMAIN`）。
+    pub domain: String,
 }
 
 impl Default for Config {
@@ -93,6 +97,8 @@ impl Default for Config {
             lang: String::new(),
             banner: PathBuf::from(BANNER_PATH),
             locales_dir: PathBuf::new(),
+            site_name: "Ryst".to_owned(),
+            domain: "ryst.local".to_owned(),
         }
     }
 }
@@ -105,6 +111,8 @@ struct RawConfig {
     lang: Option<String>,
     banner: Option<String>,
     locales_dir: Option<String>,
+    site_name: Option<String>,
+    domain: Option<String>,
 }
 
 impl Config {
@@ -129,6 +137,12 @@ impl Config {
         }
         if let Some(v) = raw.locales_dir {
             config.locales_dir = PathBuf::from(v);
+        }
+        if let Some(v) = raw.site_name {
+            config.site_name = v;
+        }
+        if let Some(v) = raw.domain {
+            config.domain = v;
         }
         Ok(config)
     }
@@ -262,8 +276,14 @@ fn draw_banner(screen: &mut Screen, lines: &[String]) {
 ///
 /// 这里不再自己做协商与 banner：它们和登录、分页共用同一条流上的输入队列，
 /// 拆成两处会重复读字节，把客户端发的第一行吃掉。
-async fn handle(stream: tokio::net::TcpStream, banner: Banner, site: Site, text: SessionText) {
-    let _ = session::run_session(stream, site, text, banner).await;
+async fn handle(
+    stream: tokio::net::TcpStream,
+    banner: Banner,
+    site: Site,
+    text: SessionText,
+    info: SiteInfo,
+) {
+    let _ = session::run_session(stream, site, text, banner, info).await;
 }
 
 /// 加载 i18n 并把每连接文案一次渲染好。
@@ -292,13 +312,18 @@ pub async fn serve_on(listener: TcpListener, config: Config) -> Result<(), Serve
     let text = load_session_text(&locales_dir, &config.lang)?;
     let banner = Banner::new(config.banner.clone());
     let site = Site::new(config.bbshome.clone());
+    let info = SiteInfo {
+        name: config.site_name.clone(),
+        domain: config.domain.clone(),
+    };
 
     loop {
         let (stream, _peer) = listener.accept().await?;
         let banner = banner.clone();
         let text = text.clone();
         let site = site.clone();
-        tokio::spawn(async move { handle(stream, banner, site, text).await });
+        let info = info.clone();
+        tokio::spawn(async move { handle(stream, banner, site, text, info).await });
     }
 }
 

@@ -45,6 +45,8 @@ fn fixture(dir: &Path, salt: i32, des: bool) -> PathBuf {
     } else {
         user.passwd = hash_password(salt, b"secret");
     }
+    // 昵称：GBK 的「应」。
+    user.username = StrField::new(&[0xd3, 0xa6]);
     passwd.set(0, &user).unwrap();
     passwd.save().unwrap();
 
@@ -199,6 +201,93 @@ async fn login_board_list_article_and_quit() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn post_from_session_writes_compatible_article() {
+    let dir = tempdir("post");
+    let bbshome = fixture(&dir, 0x0abc_def0, false);
+    let (addr, listener) = start(&dir, bbshome.clone()).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut client = Client::connect(addr).await;
+    client.expect("测试站").await;
+    client.send("\r").await;
+    client.login("test", "secret").await;
+    client.expect("版面列表（1 个）").await;
+
+    client.send("1\r").await;
+    client.expect("测试版：2 篇").await;
+
+    // p 发新帖：标题、两行正文、`.` 结束。
+    client.send("p").await;
+    client.expect("标题：").await;
+    client.send("新帖标题\r").await;
+    client.expect("正文").await;
+    client.send("第一行\r第二行\r.\r").await;
+    client.expect("已发表").await;
+    client.send(" ").await;
+    client.expect("测试版：3 篇").await;
+
+    // 落盘核对：3 条记录，最后一条是刚才那篇，正文文件名与记录一致。
+    let dir_file = ryst_records::article::BoardDir::open(bbshome.join("boards/Test/.DIR")).unwrap();
+    assert_eq!(dir_file.len(), 3);
+    let last = dir_file.get(2).unwrap();
+    assert_eq!(last.real_author(), b"test");
+    let body =
+        std::fs::read(bbshome.join(format!("boards/Test/{}", last.body_filename()))).unwrap();
+    let text = ryst_board::decode_gbk(&body);
+    assert!(
+        text.starts_with("发信人: test (应), 信区: Test\n标  题: 新帖标题\n"),
+        "{text:?}"
+    );
+    assert!(text.contains("第一行\n第二行"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reply_from_reader_keeps_thread() {
+    let dir = tempdir("reply");
+    let bbshome = fixture(&dir, 0x0fed_cba9, false);
+    let (addr, listener) = start(&dir, bbshome.clone()).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut client = Client::connect(addr).await;
+    client.expect("测试站").await;
+    client.send("\r").await;
+    client.login("test", "secret").await;
+    client.expect("版面列表（1 个）").await;
+    client.send("1\r").await;
+    client.expect("测试版：2 篇").await;
+    client.send("1\r").await;
+    client.expect("hello from article 1000").await;
+
+    // r 回复：标题留空 = 用默认的 Re: 前缀。
+    client.send("r").await;
+    client.expect("标题：").await;
+    client.send("\r").await;
+    client.expect("正文").await;
+    client.send("回复内容\r.\r").await;
+    client.expect("已发表").await;
+    client.send(" ").await;
+    client.expect("测试版：3 篇").await;
+
+    let dir_file = ryst_records::article::BoardDir::open(bbshome.join("boards/Test/.DIR")).unwrap();
+    let reply = dir_file.get(2).unwrap();
+    assert_eq!(reply.thread, 1000, "回复的 thread 指向原帖");
+    let body_text = ryst_board::decode_gbk(
+        &std::fs::read(bbshome.join(format!("boards/Test/{}", reply.body_filename()))).unwrap(),
+    );
+    assert!(body_text.contains("标  题: Re: 第一帖"), "{body_text:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn wrong_password_is_reported_and_retry_works() {
     let dir = tempdir("wrongpw");
     let bbshome = fixture(&dir, 7, false);
@@ -250,5 +339,39 @@ fn config_of(dir: &Path) -> Config {
         lang: "zh-CN".to_owned(),
         banner: dir.join("banner"),
         locales_dir: ryst_i18n::dev_locales_dir(),
+        site_name: "Ryst".to_owned(),
+        domain: "ryst.local".to_owned(),
     }
+}
+
+/// CRLF 行尾（真实 telnet 客户端、`nc`、脚本都可能这么发）不能多留一个空行。
+///
+/// 这条是回归测试：`\r\n` 只吃 `\r` 时，残留的 `\n` 会让口令行**立刻**读到空串，
+/// 登录永远失败（而且错在“口令不对”上，极难查）。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn crlf_lines_do_not_leave_a_phantom_empty_line() {
+    let dir = tempdir("crlf");
+    let bbshome = fixture(&dir, 0x0f0f_0f0f, false);
+    let (addr, listener) = start(&dir, bbshome).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(150)).await;
+
+    let mut client = Client::connect(addr).await;
+    client.expect("测试站").await;
+    client.send("\r\n").await; // banner 的“任意键”
+    client.expect("用户名").await;
+    client.send("test\r\n").await;
+    client.expect("口令").await;
+    client.send("secret\r\n").await;
+    client.expect("欢迎，test").await;
+    client.expect("Test").await;
+    client.send("1\r\n").await;
+    client.expect("测试版").await;
+    client.send("q").await;
+    client.send("q").await;
+    client.expect("再见").await;
 }

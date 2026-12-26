@@ -76,6 +76,18 @@ pub struct SessionText {
     pub goodbye: String,
     /// banner 缺失时的兜底文案。
     pub banner_fallback: String,
+    /// 标题提示。
+    pub post_title: String,
+    /// 正文提示。
+    pub post_body: String,
+    /// 发帖成功模板，`{filetime}`。
+    pub post_ok: String,
+    /// 发帖失败模板，`{error}`。
+    pub post_failed: String,
+    /// 游客不能发帖。
+    pub post_guest: String,
+    /// 回复标题前缀。
+    pub reply_prefix: String,
 }
 
 impl SessionText {
@@ -104,6 +116,12 @@ impl SessionText {
             enter_hint: i18n.text("enter-hint", None),
             goodbye: i18n.text("session-goodbye", Some(&placeholder("user"))),
             banner_fallback: i18n.text(crate::BANNER_FALLBACK_KEY, None),
+            post_title: i18n.text("post-title", None),
+            post_body: i18n.text("post-body", None),
+            post_ok: i18n.text("post-ok", Some(&placeholder("filetime"))),
+            post_failed: i18n.text("post-failed", Some(&placeholder("error"))),
+            post_guest: i18n.text("post-guest", None),
+            reply_prefix: i18n.text("reply-prefix", None),
         }
     }
 
@@ -125,6 +143,7 @@ fn placeholder(name: &'static str) -> fluent_bundle::FluentArgs<'static> {
         "user" => "{user}",
         "count" => "{count}",
         "error" => "{error}",
+        "filetime" => "{filetime}",
         _ => "{value}",
     };
     args(&[(name, literal)])
@@ -200,6 +219,17 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
         Ok(Some(self.queue.remove(0)))
     }
 
+    /// 吃掉行尾 `\r` 后面那个 `\n`（telnet 的 CR LF）或 `\0`（CR NUL）。
+    ///
+    /// 不做这一步，`\r\n\r\n` 就会变成“一行 + 一个空行”：登录时用户名吃掉 `\r`，
+    /// 残留的 `\n` 让口令行**立刻**读到空串，客户端就永远登不上（实测踩过）。
+    /// 只从已到的缓冲里取，不阻塞等下一个字节。
+    fn eat_line_tail(&mut self) {
+        if matches!(self.queue.first(), Some(b'\n' | 0)) {
+            self.queue.remove(0);
+        }
+    }
+
     /// 行模式：读到 `\r`/`\n` 为止。`echo` 为真时回显（口令行必须关掉）。
     async fn read_line(&mut self, echo: bool) -> io::Result<Option<Vec<u8>>> {
         let mut line = Vec::new();
@@ -209,6 +239,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
             };
             match byte {
                 b'\r' | b'\n' => {
+                    self.eat_line_tail();
                     if echo {
                         self.write_str("\r\n").await?;
                     }
@@ -240,8 +271,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
                 return Ok(if line.is_empty() { None } else { Some(line) });
             };
             match byte {
+                // `q`/`p` 是单键命令，不需要回车（YTHT 的列表页就是这个手感）。
                 b'q' | b'Q' if line.is_empty() => return Ok(Some(vec![b'q'])),
+                b'p' | b'P' if line.is_empty() => return Ok(Some(vec![b'p'])),
                 b'\r' | b'\n' => {
+                    self.eat_line_tail();
                     self.write_str("\r\n").await?;
                     return Ok(Some(line));
                 }
@@ -271,12 +305,33 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
     }
 }
 
+/// 登录后的身份。
+#[derive(Clone, Debug)]
+pub struct SessionUser {
+    /// userid（`.PASSWDS` 里的原样字节）。
+    pub userid: String,
+    /// 昵称（`userec.username`），写进发信头。
+    pub nick: String,
+    /// 游客：能看不能发。
+    pub guest: bool,
+}
+
+/// 站点身份信息（发信头里的 `MY_BBS_NAME` / `MY_BBS_DOMAIN`）。
+#[derive(Clone, Debug, Default)]
+pub struct SiteInfo {
+    /// 站点名。
+    pub name: String,
+    /// 站点域名。
+    pub domain: String,
+}
+
 /// 一个连接的完整生命周期。`banner` 是按 mtime 热重读的登录标语。
 pub async fn run_session<S>(
     stream: S,
     site: Site,
     text: SessionText,
     mut banner: Banner,
+    info: SiteInfo,
 ) -> io::Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -295,17 +350,19 @@ where
     if conn.read_byte().await?.is_none() {
         return Ok(());
     }
+    // “任意键”若是回车，后面紧跟的 `\n` 也得吃掉，否则它会被当成空用户名。
+    conn.eat_line_tail();
 
     let Some(user) = login(&mut conn, &site, &text).await? else {
         return Ok(());
     };
-    let display = if user.is_empty() {
+    let display = if user.guest {
         text.guest_name.clone()
     } else {
-        String::from_utf8_lossy(&user).into_owned()
+        user.userid.clone()
     };
 
-    board_loop(&mut conn, &site, &text, &display).await?;
+    board_loop(&mut conn, &site, &text, &user, &info).await?;
 
     let bye = text.fill(&text.goodbye, &[("user", &display)]);
     conn.draw(&[bye]).await?;
@@ -313,12 +370,12 @@ where
     Ok(())
 }
 
-/// 登录：最多三次。返回 `Some(空 Vec)` 表示游客，`None` 表示放弃/断开。
+/// 登录：最多三次。游客返回 `guest = true`，放弃/断开返回 `None`。
 async fn login<S>(
     conn: &mut Conn<S>,
     site: &Site,
     text: &SessionText,
-) -> io::Result<Option<Vec<u8>>>
+) -> io::Result<Option<SessionUser>>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -331,7 +388,11 @@ where
         };
         let userid = trim(&line);
         if userid.is_empty() {
-            return Ok(Some(Vec::new()));
+            return Ok(Some(SessionUser {
+                userid: String::new(),
+                nick: text.guest_name.clone(),
+                guest: true,
+            }));
         }
 
         let passwd_path = site.root().join(".PASSWDS");
@@ -360,7 +421,13 @@ where
         };
         conn.write_str("\r\n").await?;
         match check_password(&record.passwd, record.salt, &password) {
-            PasswordCheck::Ok => return Ok(Some(record.userid.as_bytes().to_vec())),
+            PasswordCheck::Ok => {
+                return Ok(Some(SessionUser {
+                    userid: String::from_utf8_lossy(record.userid.as_bytes()).into_owned(),
+                    nick: ryst_board::decode_gbk(record.username.as_bytes()),
+                    guest: false,
+                }));
+            }
             PasswordCheck::Wrong => {
                 conn.draw(&[text.title.clone(), text.login_failed.clone()])
                     .await?;
@@ -402,7 +469,8 @@ async fn board_loop<S>(
     conn: &mut Conn<S>,
     site: &Site,
     text: &SessionText,
-    user: &str,
+    user: &SessionUser,
+    info: &SiteInfo,
 ) -> io::Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -423,6 +491,11 @@ where
         return Ok(());
     }
 
+    let display = if user.guest {
+        text.guest_name.clone()
+    } else {
+        user.userid.clone()
+    };
     let mut page = 0usize;
     loop {
         let names: Vec<String> = boards
@@ -436,7 +509,7 @@ where
         let rows = page_rows(conn.rows);
         let pages = names.len().div_ceil(rows);
         let mut lines = vec![
-            text.fill(&text.welcome, &[("user", user)]),
+            text.fill(&text.welcome, &[("user", &display)]),
             text.fill(
                 &text.board_list_title,
                 &[("count", &names.len().to_string())],
@@ -482,20 +555,22 @@ where
                 continue;
             }
         };
-        board_view(conn, &board, text).await?;
+        board_view(conn, &board, text, user, info).await?;
     }
 }
 
-/// 一个版面：文章列表 → 正文。
+/// 一个版面：文章列表 → 正文；`p` 发新帖。
 async fn board_view<S>(
     conn: &mut Conn<S>,
     board: &ryst_board::Board,
     text: &SessionText,
+    user: &SessionUser,
+    info: &SiteInfo,
 ) -> io::Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let articles = match board.articles() {
+    let mut articles = match board.articles() {
         Ok(articles) => articles,
         Err(error) => {
             let message = text.fill(&text.site_error, &[("error", &error.to_string())]);
@@ -505,46 +580,46 @@ where
         }
     };
     let title = board.title();
-    if articles.is_empty() {
-        conn.draw(&[
-            text.fill(
-                &text.article_list_title,
-                &[("board", &title), ("count", "0")],
-            ),
-            text.article_list_empty.clone(),
-        ])
-        .await?;
-        let _ = conn.read_line(true).await?;
-        return Ok(());
-    }
-
     let mut page = 0usize;
     loop {
-        let rows = page_rows(conn.rows);
-        let pages = articles.len().div_ceil(rows);
-        let mut lines = vec![text.fill(
-            &text.article_list_title,
-            &[("board", &title), ("count", &articles.len().to_string())],
-        )];
-        let start = page * rows;
-        for (offset, article) in articles[start..].iter().take(rows).enumerate() {
-            let mut mark = ' ';
-            if article.is_deleted() {
-                mark = 'D';
-            } else if article.is_digest() {
-                mark = 'G';
-            } else if article.is_top() {
-                mark = 'T';
+        if articles.is_empty() {
+            conn.draw(&[
+                text.fill(
+                    &text.article_list_title,
+                    &[("board", &title), ("count", "0")],
+                ),
+                text.article_list_empty.clone(),
+                text.list_hint.clone(),
+            ])
+            .await?;
+        } else {
+            let rows = page_rows(conn.rows);
+            let pages = articles.len().div_ceil(rows);
+            page %= pages;
+            let mut lines = vec![text.fill(
+                &text.article_list_title,
+                &[("board", &title), ("count", &articles.len().to_string())],
+            )];
+            let start = page * rows;
+            for (offset, article) in articles[start..].iter().take(rows).enumerate() {
+                let mut mark = ' ';
+                if article.is_deleted() {
+                    mark = 'D';
+                } else if article.is_digest() {
+                    mark = 'G';
+                } else if article.is_top() {
+                    mark = 'T';
+                }
+                lines.push(format!(
+                    "{:>3}{mark} {} {}",
+                    offset + 1,
+                    ryst_board::author_of(article),
+                    ryst_board::title_of(article)
+                ));
             }
-            lines.push(format!(
-                "{:>3}{mark} {} {}",
-                offset + 1,
-                ryst_board::author_of(article),
-                ryst_board::title_of(article)
-            ));
+            lines.push(text.list_hint.clone());
+            conn.draw(&lines).await?;
         }
-        lines.push(text.list_hint.clone());
-        conn.draw(&lines).await?;
 
         let Some(line) = conn.read_command().await? else {
             return Ok(());
@@ -554,28 +629,42 @@ where
         if entry.eq_ignore_ascii_case("q") {
             return Ok(());
         }
+        if entry.eq_ignore_ascii_case("p") {
+            if let Some(posted) = compose_and_post(conn, board, text, user, info, None).await? {
+                articles.push(posted);
+                page = articles.len().saturating_sub(1) / page_rows(conn.rows);
+            }
+            continue;
+        }
         if entry.is_empty() {
-            page = (page + 1) % pages;
+            if !articles.is_empty() {
+                page = (page + 1) % articles.len().div_ceil(page_rows(conn.rows));
+            }
             continue;
         }
         let Ok(choice) = entry.parse::<usize>() else {
             continue;
         };
-        let index = page * rows + choice.saturating_sub(1);
+        let index = page * page_rows(conn.rows) + choice.saturating_sub(1);
         if choice == 0 || index >= articles.len() {
             continue;
         }
-        read_article(conn, board, &articles[index], text).await?;
+        let parent = articles[index];
+        if let Some(posted) = read_article(conn, board, &parent, text, user, info).await? {
+            articles.push(posted);
+        }
     }
 }
 
-/// 正文阅读：`more.c` 的分页语义（空格整屏减一行、`q` 返回）。
+/// 正文阅读：`more.c` 的分页语义（空格整屏减一行、`q` 返回）；`r` 回复。
 async fn read_article<S>(
     conn: &mut Conn<S>,
     board: &ryst_board::Board,
     article: &ryst_records::article::ArticleHeader,
     text: &SessionText,
-) -> io::Result<()>
+    user: &SessionUser,
+    info: &SiteInfo,
+) -> io::Result<Option<ryst_records::article::ArticleHeader>>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -620,8 +709,21 @@ where
         conn.draw(&screen).await?;
 
         let Some(byte) = conn.read_byte().await? else {
-            return Ok(());
+            return Ok(None);
         };
+        if byte == b'r' || byte == b'R' {
+            // Fluent 会吃掉消息值末尾的空格，所以空格在这里补，不放进文案。
+            let default_title = format!("{} {}", text.reply_prefix, ryst_board::title_of(article));
+            return compose_and_post(
+                conn,
+                board,
+                text,
+                user,
+                info,
+                Some((article, &default_title)),
+            )
+            .await;
+        }
         let Some(key) = PagerKey::from_byte(byte) else {
             continue;
         };
@@ -634,9 +736,83 @@ where
             PagerKey::PageUp => offset = offset.saturating_sub(body_rows.saturating_sub(1)),
             PagerKey::End => offset = max_offset,
             PagerKey::Home => offset = 0,
-            PagerKey::Quit => return Ok(()),
+            PagerKey::Quit => return Ok(None),
         }
     }
+}
+
+/// 发帖交互：标题 + 多行正文（单独一行 `.` 结束），成功后写盘并给回执。
+#[allow(clippy::too_many_arguments)]
+async fn compose_and_post<S>(
+    conn: &mut Conn<S>,
+    board: &ryst_board::Board,
+    text: &SessionText,
+    user: &SessionUser,
+    info: &SiteInfo,
+    reply: Option<(&ryst_records::article::ArticleHeader, &str)>,
+) -> io::Result<Option<ryst_records::article::ArticleHeader>>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    if user.guest {
+        conn.draw(std::slice::from_ref(&text.post_guest)).await?;
+        let _ = conn.read_byte().await?;
+        return Ok(None);
+    }
+
+    conn.draw(std::slice::from_ref(&text.post_title)).await?;
+    let Some(line) = conn.read_line(true).await? else {
+        return Ok(None);
+    };
+    let mut title = String::from_utf8_lossy(&trim(&line)).into_owned();
+    if title.is_empty() {
+        if let Some((_, default)) = reply {
+            title = default.to_owned();
+        } else {
+            return Ok(None);
+        }
+    }
+
+    conn.draw(std::slice::from_ref(&text.post_body)).await?;
+    let mut body = String::new();
+    loop {
+        let Some(line) = conn.read_line(true).await? else {
+            return Ok(None);
+        };
+        let line = String::from_utf8_lossy(&line).into_owned();
+        let line = line.trim_end_matches('\r');
+        if line.trim() == "." {
+            break;
+        }
+        body.push_str(line);
+        body.push('\n');
+    }
+
+    let posted = board.post(&ryst_board::Post {
+        author: &user.userid,
+        nick: &user.nick,
+        title: &title,
+        body: &body,
+        site_name: &info.name,
+        domain: &info.domain,
+        parent: reply.map(|(parent, _)| parent),
+    });
+    let (message, created) = match posted {
+        Ok(posted) => (
+            text.fill(
+                &text.post_ok,
+                &[("filetime", &posted.header.filetime.to_string())],
+            ),
+            Some(posted.header),
+        ),
+        Err(error) => (
+            text.fill(&text.post_failed, &[("error", &error.to_string())]),
+            None,
+        ),
+    };
+    conn.draw(&[message]).await?;
+    let _ = conn.read_byte().await?;
+    Ok(created)
 }
 
 /// 列表一屏能放几行条目（标题行 + 提示行各占一行）。

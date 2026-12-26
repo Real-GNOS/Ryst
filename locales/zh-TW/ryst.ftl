@@ -43,7 +43,13 @@ article-list-title = { $board }：{ $count } 篇
 article-list-empty = 這個看板沒有文章。
 article-missing = 正文檔案讀不出來。
 
-list-hint = Enter 下一頁，數字進入，q 返回
-read-hint = 空白鍵下一頁，q 返回
+list-hint = Enter 下一頁，數字進入，p 發文，q 返回
+read-hint = 空白鍵下一頁，r 回覆，q 返回
 site-error = 站點資料讀不出來：{ $error }
 enter-hint = 按任意鍵繼續
+post-title = 標題：
+post-body = 正文（單獨一行 . 結束）：
+post-ok = 已發表，filetime={ $filetime }。按任意鍵繼續
+post-failed = 發文失敗：{ $error }。按任意鍵繼續
+post-guest = 訪客不能發文。按任意鍵繼續
+reply-prefix = Re:

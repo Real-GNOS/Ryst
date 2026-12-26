@@ -44,6 +44,13 @@ struct Cli {
     #[arg(long, value_name = "DIR")]
     check: Option<String>,
 
+    /// Print the canonical listing of a `bbshome` (same bytes as `tools/read_back.c`).
+    ///
+    /// Read-only. 互操作验收用：`tools/read_back.c` 用 YTHT 自己的结构定义输出同样格式，
+    /// 两份输出逐字节相同才算“读得一样”。
+    #[arg(long, value_name = "DIR")]
+    dump: Option<String>,
+
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -83,6 +90,21 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+
+    // 机器可读的子命令先处理：不能让演示文案把 stdout 弄脏（`--dump` 要能直接 diff）。
+    if let Some(bbshome) = cli.dump.clone() {
+        return dump_bbshome(&bbshome);
+    }
+
+    // `ryst serve` 的 stdout 留给日志：不要把 i18n 演示文案喷进服务端输出。
+    if cli.command.is_some() {
+        return match cli.command {
+            Some(Command::Serve { config, listen }) => {
+                run_serve(&i18n, config, listen, lang_flag)
+            }
+            None => ExitCode::SUCCESS,
+        };
+    }
 
     let mut args = FluentArgs::new();
     args.set("user", cli.user.as_str());
@@ -248,6 +270,76 @@ fn check_bbshome(i18n: &I18n, bbshome: &str) -> ExitCode {
 }
 
 /// 打印单个版面的统计。
+/// `ryst --dump <bbshome>`：输出可与 `tools/read_back.c` 直接 diff 的清单。
+///
+/// 格式（GBK 原样字节，**不转码**）：
+///
+/// ```text
+/// B|<版名>|<标题>
+/// A|<版名>|<filetime>|<owner>|<标题>
+/// ```
+///
+/// 顺序 = `.BOARDS` 顺序，每版先 B 再按 `.DIR` 槽位顺序若干 A（洞跳过）。
+fn dump_bbshome(bbshome: &str) -> ExitCode {
+    use std::io::Write;
+
+    let root = std::path::Path::new(bbshome);
+    let table = match BoardTable::open(root.join(".BOARDS")) {
+        Ok(table) => table,
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    for header in table.iter() {
+        let name = header.name();
+        if name.is_empty() {
+            continue;
+        }
+        // 版面标题在 `.BOARDS` 里是定长字段，尾随 NUL 要截掉。
+        let title = header.title_bytes();
+        let _ = out.write_all(b"B|");
+        let _ = out.write_all(name);
+        let _ = out.write_all(b"|");
+        let _ = out.write_all(title);
+        let _ = out.write_all(b"\n");
+
+        let dir_path = root.join("boards").join(
+            String::from_utf8_lossy(name).into_owned(),
+        ).join(".DIR");
+        let dir = match BoardDir::open(&dir_path) {
+            Ok(dir) => dir,
+            Err(_) => continue,
+        };
+        for index in 0..dir.len() {
+            let article = match dir.get(index) {
+                Ok(article) => article,
+                Err(_) => continue,
+            };
+            if article.filetime == 0 && article.owner[0] == 0 && article.title[0] == 0 {
+                continue; // 洞
+            }
+            let _ = out.write_all(b"A|");
+            let _ = out.write_all(name);
+            let _ = out.write_all(b"|");
+            let _ = write!(out, "{}", article.filetime);
+            let _ = out.write_all(b"|");
+            let _ = out.write_all(article.real_author());
+            let _ = out.write_all(b"|");
+            let title_end = article
+                .title
+                .iter()
+                .position(|b| *b == 0)
+                .unwrap_or(article.title.len());
+            let _ = out.write_all(&article.title[..title_end]);
+            let _ = out.write_all(b"\n");
+        }
+    }
+    let _ = out.flush();
+    ExitCode::SUCCESS
+}
+
 fn print_board(i18n: &I18n, name: &str, articles: usize, holes: usize) {
     let mut args = FluentArgs::new();
     args.set("board", name);

@@ -148,6 +148,8 @@ async fn serve_draws_banner_and_closes_on_keypress() {
         lang: "zh-CN".to_owned(),
         banner: banner_path,
         locales_dir: ryst_i18n::dev_locales_dir(),
+        site_name: "Ryst".to_owned(),
+        domain: "ryst.local".to_owned(),
     };
 
     let listener = TcpListener::bind("127.0.0.1:0")

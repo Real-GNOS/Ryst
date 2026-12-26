@@ -15,6 +15,12 @@
 //! 正文文件里存的是**发帖时的原始文本**（含 `发信人:` 头部），所以这里不解析、不改写，
 //! 直接给字节；显示层只做“站点编码 → UTF-8”的转换。
 
+pub mod cache;
+pub mod post;
+
+pub use cache::{BoardCache, BoardMeta, last_post};
+pub use post::{Post, Posted, encode_gbk};
+
 use std::path::{Path, PathBuf};
 
 use ryst_records::RecordError;
@@ -88,6 +94,12 @@ pub struct Board {
 }
 
 impl Board {
+    /// 站点根目录（写盘路径拼装用）。
+    #[must_use]
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     /// 版面名（磁盘上的真实拼写）。
     #[must_use]
     pub fn name(&self) -> &str {
@@ -98,6 +110,12 @@ impl Board {
     #[must_use]
     pub fn header(&self) -> &BoardHeader {
         &self.header
+    }
+
+    /// 版面名（原始字节，写发信头用）。
+    #[must_use]
+    pub fn name_bytes(&self) -> Vec<u8> {
+        crate::post::encode_gbk(&self.name).unwrap_or_default()
     }
 
     /// 版面标题（原始 GBK 字节）。
