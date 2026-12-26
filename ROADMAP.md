@@ -126,7 +126,18 @@ YTHT 最后一个上游提交是 2014 年前后的 2008-08-23 版快照，`lytsi
   剪贴簿 0–7 页（`insertToFile`/`insertFromFile`）、搜索（`ESC S`/`N`）、跳行（`ESC G`）、
   `ESC B/F/R` 彩色属性、`ESC C` 预览
 
-验收：两个 telnet 会话互相发信、对聊；帖子落盘后能被 YTHT 原程序读出。
+验收（**已达成，2026-12-26**）：两个 telnet 会话互相发信、对聊；帖子落盘后能被 YTHT
+原程序读出。
+
+- 发信/回信/转寄/群发/撤回/垃圾箱、站内讯息、两人对聊：会话级测试 + 真服务抓帧。
+- 磁盘互通：`tools/read_back.c`（`.PASSWDS`/`.BOARDS`/`.DIR`）、`tools/msg_read.c`
+  （`msgindex`/`msgindex2`/`msgcontent`）、`tools/override_probe.c`（`friends`/`rejects`）
+  都用 YTHT 自己的结构体读回了 Ryst 写出的文件。
+- 版式锁定：`board_list`/`article_list`/`reader`/`mail_list`/`chat`/`edit`/`talk`/`talk_ask`
+  八帧进 `check_golden`，`docs/tui-style.md` 是规格。
+
+M2 刻意顺延（写进未做项，不是遗漏）：编辑器区块选择/剪贴簿/搜索、MSG 跨界面 `【MSG】`
+灯、好友名单与 `Ctrl-P` 呼叫器开关、黑名单界面（依赖 M3 的使用者列表）。
 
 ### M3 — 站务与对外接入（P5 + P6，约 6,000 行）
 
