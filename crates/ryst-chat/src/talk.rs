@@ -20,6 +20,30 @@ use std::collections::{HashMap, VecDeque};
 /// 一次呼叫最多响多久（秒），过了就当对方没在。原版是每 20 秒重呼、直到 Ctrl-D。
 pub const PAGE_TIMEOUT: i64 = 60;
 
+/// 呼叫器位（`include/bbs.h`）：接受所有人的呼叫。
+pub const ALL_PAGER: u8 = 0x1;
+/// 只接受好友的呼叫。
+pub const FRIEND_PAGER: u8 = 0x2;
+/// 接受所有人的讯息。
+pub const ALLMSG_PAGER: u8 = 0x4;
+/// 只接受好友的讯息。
+pub const FRIENDMSG_PAGER: u8 = 0x8;
+
+/// 登录后的默认：全开（原版 `t_pager()` 打开时就是 `ALL|FRIEND` 一起置位）。
+pub const DEFAULT_PAGER: u8 = ALL_PAGER | FRIEND_PAGER | ALLMSG_PAGER | FRIENDMSG_PAGER;
+
+/// `canpage()`：全开就都能叫，只对好友开则要求 `friend`。
+#[must_use]
+pub fn can_page(friend: bool, pager: u8) -> bool {
+    pager & ALL_PAGER != 0 || (pager & FRIEND_PAGER != 0 && friend)
+}
+
+/// `canmsg()`：同上，但看讯息那两个位。
+#[must_use]
+pub fn can_message(friend: bool, pager: u8) -> bool {
+    pager & ALLMSG_PAGER != 0 || (pager & FRIENDMSG_PAGER != 0 && friend)
+}
+
 /// 一个人在对聊里的样子（`struct user_info` 里够用的那几项）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Peer {
@@ -49,6 +73,8 @@ pub enum AskError {
     Myself,
     /// 自己或对方已经在对聊、或对方已经有一条没处理的呼叫。
     Busy,
+    /// 对方的呼叫器关了（`canpage()` 不过）。
+    PagerOff,
 }
 
 /// 对聊期间收到的事。**不带成品文案**，显示文本由会话层按 Fluent 渲染。
@@ -79,6 +105,7 @@ pub enum TalkEvent {
 #[derive(Default)]
 struct Slot {
     nick: String,
+    pager: u8,
     events: VecDeque<TalkEvent>,
     partner: Option<String>,
     page: Option<Page>,
@@ -98,10 +125,24 @@ impl Talks {
         Self::default()
     }
 
-    /// 上线：进在线表。重复上线只更新昵称。
+    /// 上线：进在线表，呼叫器按默认全开。重复上线只更新昵称。
     pub fn enter(&mut self, userid: &str, nick: &str) {
         let slot = self.slots.entry(userid.to_owned()).or_default();
         slot.nick = nick.to_owned();
+        slot.pager = DEFAULT_PAGER;
+    }
+
+    /// 当前呼叫器开关。
+    #[must_use]
+    pub fn pager(&self, userid: &str) -> u8 {
+        self.slots.get(userid).map_or(0, |slot| slot.pager)
+    }
+
+    /// 设置呼叫器开关（`t_pager()` 用；界面开关见 ROADMAP）。
+    pub fn set_pager(&mut self, userid: &str, pager: u8) {
+        if let Some(slot) = self.slots.get_mut(userid) {
+            slot.pager = pager;
+        }
     }
 
     /// 下线：解除配对（对方收到 [`TalkEvent::Hangup`]），并从在线表里删掉。
@@ -178,6 +219,14 @@ impl Talks {
                 .is_some_and(|s| s.partner.is_some() || s.page.is_some());
         if busy {
             return Err(AskError::Busy);
+        }
+        // 呼叫器：全开才叫得动（好友豁免要 `friends` 表，见 ROADMAP 的好友名单）。
+        if !self
+            .slots
+            .get(to)
+            .is_some_and(|slot| can_page(false, slot.pager))
+        {
+            return Err(AskError::PagerOff);
         }
         if let Some(target) = self.slots.get_mut(to) {
             target.page = Some(Page {

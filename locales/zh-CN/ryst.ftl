@@ -135,3 +135,7 @@ talk-hint = 输入后回车，Ctrl-D 结束
 talk-guest = 游客不能跟人聊天
 talk-refuse-reason = 现在没空
 talk-ended = 通话结束
+msg-rejected = 对方已经拒收你的讯息
+msg-backlog = 对方尚有一些讯息未处理
+talk-rejected = 对方已经拒收你的呼叫
+talk-pager-off = 对方呼叫器已关闭

@@ -104,7 +104,30 @@ fn full_inbox_rejects_new_messages() {
         deliver(root, "yin", "test", "塞满", 1_700_000_000).unwrap();
     }
     let error = deliver(root, "yin", "test", "再来一条", 1_700_000_000).unwrap_err();
-    assert!(error.to_string().contains("未处理") || error.to_string().contains("msgindex"));
+    assert!(
+        matches!(error, ryst_msg::DeliverError::Backlog),
+        "{error:?}"
+    );
+}
+
+/// `canmsg()` 的黑名单：对方把我列进 `rejects`（或反过来）就不给送。
+#[test]
+fn blacklist_refuses_the_message() {
+    let dir = home();
+    let root = dir.path();
+    let path = ryst_records::overrides::home_file(root, b"test", "rejects");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut rejects = ryst_records::overrides::OverrideFile::open(&path).unwrap();
+    rejects.add(b"yin");
+    rejects.save().unwrap();
+
+    let error = deliver(root, "yin", "test", "黑名单里还发", 1_700_000_000).unwrap_err();
+    assert!(
+        matches!(error, ryst_msg::DeliverError::Rejected),
+        "{error:?}"
+    );
+    // 收件人那边一个字都没落盘。
+    assert_eq!(ryst_msg::Inbox::new(root, "test").unread(), 0);
 }
 
 #[test]

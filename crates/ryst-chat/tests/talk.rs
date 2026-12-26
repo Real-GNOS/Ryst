@@ -139,3 +139,34 @@ fn online_list_is_sorted() {
         .collect();
     assert_eq!(ids, vec!["ahui", "test", "zzz"]);
 }
+
+#[test]
+fn pager_bits_follow_canpage_and_canmsg() {
+    use ryst_chat::talk::{
+        ALL_PAGER, ALLMSG_PAGER, DEFAULT_PAGER, FRIEND_PAGER, FRIENDMSG_PAGER, can_message,
+        can_page,
+    };
+    assert!(can_page(false, ALL_PAGER | FRIEND_PAGER));
+    assert!(can_page(true, FRIEND_PAGER));
+    assert!(!can_page(false, FRIEND_PAGER), "只对好友开，非好友叫不动");
+    assert!(!can_page(false, 0), "全关");
+    assert!(can_message(false, ALLMSG_PAGER));
+    assert!(can_message(true, FRIENDMSG_PAGER));
+    assert!(!can_message(false, FRIENDMSG_PAGER));
+    assert_eq!(
+        DEFAULT_PAGER,
+        ALL_PAGER | FRIEND_PAGER | ALLMSG_PAGER | FRIENDMSG_PAGER
+    );
+}
+
+#[test]
+fn pager_off_refuses_the_call() {
+    let mut talks = two_people();
+    talks.set_pager("ahui", 0);
+    assert_eq!(talks.ask("test", "ahui", 0), Err(AskError::PagerOff));
+    // 只留好友位也不行（好友表还没做）。
+    talks.set_pager("ahui", ryst_chat::talk::FRIEND_PAGER);
+    assert_eq!(talks.ask("test", "ahui", 0), Err(AskError::PagerOff));
+    talks.set_pager("ahui", ryst_chat::talk::ALL_PAGER);
+    assert!(talks.ask("test", "ahui", 0).is_ok());
+}

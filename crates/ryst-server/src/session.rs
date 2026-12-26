@@ -166,6 +166,10 @@ pub struct SessionText {
     pub msg_header: String,
     /// 未读讯息计数，`{count}`。
     pub msg_unread: String,
+    /// 讯息被黑名单拒收。
+    pub msg_rejected: String,
+    /// 讯息被积压上限拒收。
+    pub msg_backlog: String,
     /// 对聊：问对方代号。
     pub talk_ask: String,
     /// 对聊：呼叫中，`{user}`。
@@ -196,6 +200,10 @@ pub struct SessionText {
     pub talk_refuse_reason: String,
     /// 对聊结束。
     pub talk_ended: String,
+    /// 对聊被黑名单拒收。
+    pub talk_rejected: String,
+    /// 对方呼叫器关了。
+    pub talk_pager_off: String,
     /// 发帖成功模板，`{filetime}`。
     pub post_ok: String,
     /// 发帖失败模板，`{error}`。
@@ -326,6 +334,8 @@ impl SessionText {
                 Some(&args(&[("user", "{user}"), ("time", "{time}")])),
             ),
             msg_unread: i18n.text("msg-unread", Some(&placeholder("count"))),
+            msg_rejected: i18n.text("msg-rejected", None),
+            msg_backlog: i18n.text("msg-backlog", None),
             talk_ask: i18n.text("talk-ask", None),
             talk_calling: i18n.text("talk-calling", Some(&placeholder("user"))),
             talk_accepted: i18n.text("talk-accepted", Some(&placeholder("user"))),
@@ -344,6 +354,8 @@ impl SessionText {
             talk_guest: i18n.text("talk-guest", None),
             talk_refuse_reason: i18n.text("talk-refuse-reason", None),
             talk_ended: i18n.text("talk-ended", None),
+            talk_rejected: i18n.text("talk-rejected", None),
+            talk_pager_off: i18n.text("talk-pager-off", None),
             post_ok: i18n.text("post-ok", Some(&placeholder("filetime"))),
             post_failed: i18n.text("post-failed", Some(&placeholder("error"))),
             post_guest: i18n.text("post-guest", None),
@@ -2126,6 +2138,8 @@ where
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
     let message = match ryst_msg::deliver(site.root(), &user.userid, &to, &body, now) {
         Ok(_) => text.fill(&text.msg_sent, &[("user", &to)]),
+        Err(ryst_msg::DeliverError::Rejected) => text.msg_rejected.clone(),
+        Err(ryst_msg::DeliverError::Backlog) => text.msg_backlog.clone(),
         Err(error) => text.fill(&text.msg_failed, &[("error", &error.to_string())]),
     };
     conn.draw(&[message, text.enter_hint.clone()]).await?;
@@ -2570,6 +2584,12 @@ where
         let _ = conn.read_byte().await?;
         return Ok(());
     }
+    // `canmsg()`/`isreject()`：黑名单命中就别去打扰对方了。
+    if ryst_records::overrides::reject_between(site.root(), user.userid.as_bytes(), to.as_bytes()) {
+        conn.draw(std::slice::from_ref(&text.talk_rejected)).await?;
+        let _ = conn.read_byte().await?;
+        return Ok(());
+    }
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
     let refused = talks.lock().await.ask(&user.userid, &to, now).err();
     if let Some(error) = refused {
@@ -2577,6 +2597,7 @@ where
             ryst_chat::talk::AskError::Myself => text.talk_myself.clone(),
             ryst_chat::talk::AskError::Busy => text.talk_busy.clone(),
             ryst_chat::talk::AskError::Offline => text.talk_offline.clone(),
+            ryst_chat::talk::AskError::PagerOff => text.talk_pager_off.clone(),
         };
         conn.draw(&[message]).await?;
         let _ = conn.read_byte().await?;

@@ -335,19 +335,17 @@ pub fn deliver(
     to: &str,
     text: &str,
     now: i64,
-) -> Result<i64, RecordError> {
+) -> Result<i64, DeliverError> {
     if to.is_empty() {
-        return Err(RecordError::Io {
-            path: to.to_owned(),
-            source: std::io::Error::new(std::io::ErrorKind::InvalidInput, "收件人为空"),
-        });
+        return Err(DeliverError::EmptyRecipient);
+    }
+    // `canmsg()`：只要有一方把对方列进 `rejects`，就不给送（双向黑名单）。
+    if ryst_records::overrides::reject_between(bbshome, from.as_bytes(), to.as_bytes()) {
+        return Err(DeliverError::Rejected);
     }
     let inbox = Inbox::new(bbshome, to);
     if inbox.unread() > MAX_MESSAGE {
-        return Err(RecordError::Io {
-            path: inbox.dir().display().to_string(),
-            source: std::io::Error::other("对方尚有一些讯息未处理"),
-        });
+        return Err(DeliverError::Backlog);
     }
     let received = MsgHead {
         pos: 0,
@@ -359,17 +357,43 @@ pub fn deliver(
         frompid: 0,
         topid: 0,
     };
-    save(bbshome, to, &received, text)?;
+    save(bbshome, to, &received, text).map_err(DeliverError::Io)?;
     if !from.eq_ignore_ascii_case(to) {
         let sent = MsgHead {
             sent: true,
             id: to.to_owned(),
             ..received
         };
-        save(bbshome, from, &sent, text)?;
+        save(bbshome, from, &sent, text).map_err(DeliverError::Io)?;
     }
     Ok(now)
 }
+
+/// 发讯息失败的原因。**不带面向用户的句子**：文案由会话层按 Fluent 取。
+#[derive(Debug)]
+pub enum DeliverError {
+    /// 收件人为空。
+    EmptyRecipient,
+    /// 对方积压超过 [`MAX_MESSAGE`] 条。
+    Backlog,
+    /// `rejects` 命中（任意一方拉了黑名单）。
+    Rejected,
+    /// 磁盘错误。
+    Io(RecordError),
+}
+
+impl std::fmt::Display for DeliverError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::EmptyRecipient => f.write_str("empty recipient"),
+            Self::Backlog => f.write_str("recipient backlog"),
+            Self::Rejected => f.write_str("rejected by blacklist"),
+            Self::Io(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for DeliverError {}
 
 /// 一条待显示的讯息。
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -136,3 +136,7 @@ talk-hint = Type and press Enter, Ctrl-D to end
 talk-guest = Guests cannot talk
 talk-refuse-reason = Busy right now
 talk-ended = Conversation ended
+msg-rejected = That user refuses your messages
+msg-backlog = That user still has unread messages
+talk-rejected = That user refuses your page
+talk-pager-off = That user turned the pager off

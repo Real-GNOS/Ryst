@@ -103,8 +103,16 @@ YTHT 最后一个上游提交是 2014 年前后的 2008-08-23 版快照，`lytsi
   - 原版靠 `kill(pid, SIGUSR1)` 捅醒对方，这里靠共享表 + 会话 200ms 轮询（`read_command_paged`）
   - 半屏版式：0…10 自己 / 11 `printdash` 分隔带 / 12…22 对方 / 23 提示，冻结在 `docs/tui-style.md` §7
   - 会话键位：版面列表 `t` 呼叫；被呼叫人一行“正在呼叫你”+“想聊吗（回车答应 / n 拒绝）”
+- [x] `ryst-records`：`friends` / `rejects`（`struct override` 53 字节，`docs/records/overrides.md`）
+  - `OverrideFile` 读写、`add` 幂等、`remove` 前移缩短（`delete_record()` 语义）
+  - `reject_between()` = `isreject()` 的**双向**判定；`tools/override_probe.c` 实测 53 字节并读回 Rust 写出的文件
+- [x] 黑名单生效：呼叫（`talk-rejected`）与讯息（`msg-rejected`）都被挡；`deliver()` 改返回
+  `DeliverError::{EmptyRecipient,Backlog,Rejected,Io}`，文案回到 Fluent
+- [x] 呼叫器位（`ALL_PAGER`/`FRIEND_PAGER`/`ALLMSG_PAGER`/`FRIENDMSG_PAGER`）与 `can_page`/`can_message`，
+  `Talks::enter` 默认全开；`AskError::PagerOff` → `talk-pager-off`
 - [ ] `ryst-chat`：站内讯息跨界面即时提示（原版 `servicepage()` 的 `【MSG】` 灯）、
-  好友 / 拒绝名单（`talk.c` 的 `t_friend`/`t_reject`、`friends`/`rejects`、`canpage()`、上线提示）
+  好友名单（`t_friend`、`friends`）、`Ctrl-P` 呼叫器开关、上线提示（`friend_login_wall`）、
+  黑名单界面（依赖 M3 的使用者列表）
 - [x] **TUI 版式对齐 YTHT 并锁定**：`docs/tui-style.md` 冻结列位置与标记字符，`ryst-tui::ytht` 实现，`style_is_locked` 用真服务整屏帧对 `tests/golden/*.txt` 逐字节比对（改版式不改规格 → 回滚）
 - [x] **TUI 版式对齐 YTHT 并锁定**（续）：对聊两帧加入 `style_is_locked`（`talk.txt`/`talk_ask.txt`）
 - [x] `ryst-edit`：整屏正文编辑器（`edit.c` 的 `editor()` 语义）

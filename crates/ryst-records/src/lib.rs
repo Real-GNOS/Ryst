@@ -12,6 +12,7 @@ pub mod article;
 pub mod board;
 pub mod crypt;
 pub mod lock;
+pub mod overrides;
 pub mod passwd;
 pub mod sizebyte;
 pub mod userdata;

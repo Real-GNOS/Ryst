@@ -13,13 +13,14 @@ Ryst 的不变式 ① 是「磁盘格式只读不破」。要守住它，先把 
 | `.BOARDS` | `struct boardheader` | `libythtbbs/board.h:8` | 512 | [boards.md](boards.md) |
 | `<board>/.DIR` | `struct fileheader` | `libythtbbs/article.h:5` | 128 | [dir.md](dir.md) |
 | 正文 `M.<t>.A` | 无结构，纯字节 | `libythtbbs/article.c:9` | 变长 | [dir.md](dir.md) |
+| `home/<X>/<uid>/friends`、`rejects` | `struct override` | `libythtbbs/user.h:76` | 53 | [overrides.md](overrides.md) |
 | —— | 探针原始输出 | —— | —— | [abi.md](abi.md) |
 
 早期提纲里写的 `bbshome/PASSWD`、`.DIR` 的「偏移索引」都不对，已按实测改正：
 实际文件名是 `.PASSWDS`（`include/bbs.h:131`），`.DIR` 是**定长数组**，没有偏移索引。
 
 尚未逐字段整理的（M1 边写边补）：`struct userdata`（`user.h:44`，登录资料）、
-`struct mail_t`、`struct bcacheheader`、`.FRIENDS`。
+`struct mail_t`、`struct bcacheheader`。
 
 ## 全局约定（三份文档共用）
 

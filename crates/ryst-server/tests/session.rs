@@ -1363,3 +1363,45 @@ async fn talk_style_is_locked() {
     caller.send("\u{4}").await;
     callee.expect("对方已离开").await;
 }
+
+/// 黑名单：`test` 把 `ahui` 写进 `home/T/test/rejects` 之后，`ahui` 既叫不动他，
+/// 也发不进讯息（`isreject()` 是双向判定的）。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn blacklist_blocks_talk_and_message() {
+    let dir = tempdir("rejects");
+    let bbshome = fixture(&dir, 0x1122_3344, false);
+    add_user(&bbshome, b"ahui", 0x2233_4455, "secret");
+    let path = ryst_records::overrides::home_file(&bbshome, b"test", "rejects");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut rejects = ryst_records::overrides::OverrideFile::open(&path).unwrap();
+    rejects.add(b"ahui");
+    rejects.save().unwrap();
+
+    let (addr, listener) = start(&dir, bbshome.clone()).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut client = Client::connect(addr).await;
+    client.expect("测试站").await;
+    client.send("\r").await;
+    client.login("ahui", "secret").await;
+    client.expect("版面列表").await;
+
+    client.send("M\r").await;
+    client.expect("送讯息给").await;
+    client.send("test\r").await;
+    client.expect("讯息内容").await;
+    client.send("黑名单里还发\r").await;
+    client.expect("对方已经拒收你的讯息").await;
+    client.send("\r").await;
+
+    client.send("t\r").await;
+    client.expect("跟谁聊天").await;
+    client.send("test\r").await;
+    client.expect("对方已经拒收你的呼叫").await;
+    client.send("\r").await;
+}
