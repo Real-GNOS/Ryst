@@ -146,6 +146,36 @@ pub struct SessionText {
     pub goodbye: String,
     /// banner 缺失时的兜底文案。
     pub banner_fallback: String,
+    /// banner 末尾的「按任意键继续」。
+    pub banner_anykey: String,
+    /// 进站画面还有下一屏。
+    pub welcome_more: String,
+    /// 没有进站画面文件。
+    pub welcome_missing: String,
+    /// 选看哪一份进站画面。
+    pub welcome_title: String,
+    pub welcome_choose: String,
+    /// 注册页标题。
+    pub reg_title: String,
+    /// 问代号。
+    pub reg_userid: String,
+    /// 问口令。
+    pub reg_password: String,
+    /// 再问一次口令。
+    pub reg_password2: String,
+    /// 问昵称。
+    pub reg_nick: String,
+    /// 两次口令不一致。
+    pub reg_bad_userid: String,
+    pub reg_mismatch: String,
+    /// 注册成功。
+    pub reg_ok: String,
+    /// 注册失败。
+    pub reg_failed: String,
+    /// 没有发帖权限。
+    pub post_denied: String,
+    /// 版面发文数到上限。
+    pub post_board_full: String,
     /// 标题提示。
     pub post_title: String,
     /// 正文编辑器第一帧的状态行提示。
@@ -345,6 +375,22 @@ impl SessionText {
             enter_hint: i18n.text("enter-hint", None),
             goodbye: i18n.text("session-goodbye", Some(&placeholder("user"))),
             banner_fallback: i18n.text(crate::BANNER_FALLBACK_KEY, None),
+            banner_anykey: i18n.text("banner-anykey", None),
+            welcome_more: i18n.text("welcome-more", None),
+            welcome_missing: i18n.text("welcome-missing", None),
+            welcome_title: i18n.text("welcome-title", None),
+            welcome_choose: i18n.text("welcome-choose", None),
+            reg_title: i18n.text("reg-title", None),
+            reg_userid: i18n.text("reg-userid", None),
+            reg_password: i18n.text("reg-password", None),
+            reg_password2: i18n.text("reg-password2", None),
+            reg_nick: i18n.text("reg-nick", None),
+            reg_bad_userid: i18n.text("reg-bad-userid", None),
+            reg_mismatch: i18n.text("reg-mismatch", None),
+            reg_ok: i18n.text("reg-ok", Some(&placeholder("user"))),
+            reg_failed: i18n.text("reg-failed", Some(&placeholder("error"))),
+            post_denied: i18n.text("post-denied", None),
+            post_board_full: i18n.text("post-board-full", Some(&placeholder("count"))),
             post_title: i18n.text("post-title", None),
             post_body: i18n.text("post-body", None),
             edit_status: i18n.text(
@@ -465,12 +511,12 @@ fn args(pairs: &[(&'static str, &'static str)]) -> fluent_bundle::FluentArgs<'st
 }
 
 /// 带 telnet 解码的读端：数据字节进队列，窗口大小随 `NAWS` 更新。
-struct Conn<S> {
+pub(crate) struct Conn<S> {
     stream: S,
     codec: TelnetCodec,
     queue: Vec<u8>,
-    cols: usize,
-    rows: usize,
+    pub(crate) cols: usize,
+    pub(crate) rows: usize,
     eof: bool,
 }
 
@@ -517,7 +563,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
         Ok(true)
     }
 
-    async fn read_byte(&mut self) -> io::Result<Option<u8>> {
+    pub(crate) async fn read_byte(&mut self) -> io::Result<Option<u8>> {
         while self.queue.is_empty() {
             if !self.pump().await? {
                 return Ok(None);
@@ -581,6 +627,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
                 // `q`/`p` 是单键命令，不需要回车（YTHT 的列表页就是这个手感）。
                 b'q' | b'Q' if line.is_empty() => return Ok(Some(vec![b'q'])),
                 b'p' | b'P' if line.is_empty() => return Ok(Some(vec![b'p'])),
+                // `W` = 观看进站画面，和 `q`/`p` 一样单键生效。
+                b'W' if line.is_empty() => return Ok(Some(vec![b'W'])),
                 b'\r' | b'\n' => {
                     self.eat_line_tail();
                     self.write_str("\r\n").await?;
@@ -601,12 +649,16 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
     }
 
     /// 全屏重绘：清屏 + `rows` 行定长。
-    async fn draw(&mut self, lines: &[String]) -> io::Result<()> {
+    pub(crate) async fn draw(&mut self, lines: &[String]) -> io::Result<()> {
         let mut out = String::from("\x1b[H\x1b[2J");
         for row in 0..self.rows {
             let line = lines.get(row).map_or("", String::as_str);
             out.push_str(&fit_cells(line, self.cols));
-            out.push_str("\r\n");
+            // 最后一行不能带换行：`rows` 个 `\r\n` 会让真终端滚一屏，
+            // 屏幕顶那一行（banner 首行）被顶掉，用户永远看不到。
+            if row + 1 < self.rows {
+                out.push_str("\r\n");
+            }
         }
         self.write_str(&out).await
     }
@@ -656,17 +708,18 @@ where
 
     // banner + 等一键
     let cols = conn.cols;
-    let lines = banner
+    let mut lines = banner
         .lines(cols)
         .unwrap_or_else(|| wrap_cells(&text.banner_fallback, cols));
-    conn.draw(&lines).await?;
-    if conn.read_byte().await?.is_none() {
-        return Ok(());
+    // 底部写一句"怎么登录"，然后**直接**问代号：不再有"按任意键"那一关。
+    // 原来那一关会把用户打的第一个字符当按键吃掉（`guest` 变 `uest`，
+    // 用户只看到「没有这个用户，或者口令不对」），这是实测抓到的真 bug。
+    if lines.len() < conn.rows {
+        lines.push(text.banner_anykey.clone());
     }
-    // “任意键”若是回车，后面紧跟的 `\n` 也得吃掉，否则它会被当成空用户名。
-    conn.eat_line_tail();
+    conn.draw(&lines).await?;
 
-    let Some(user) = login(&mut conn, &site, &text).await? else {
+    let Some(user) = login(&mut conn, &site, &text, true).await? else {
         return Ok(());
     };
     let display = if user.guest {
@@ -674,6 +727,15 @@ where
     } else {
         user.userid.clone()
     };
+
+    // `main.c`：`if (file_exist("Welcome2")) ansimore2("Welcome2", 1, 0, 24);`
+    // 登录后自动放一次进站画面，路径相对 bbshome 根，缺文件就静默跳过。
+    crate::welcome::show_file(
+        &mut conn,
+        &site.root().join(crate::welcome::ROOT_WELCOME2),
+        &text,
+    )
+    .await?;
 
     // 在线表就是“谁能被呼叫”：对聊靠它判断对方在不在，下线时解除配对。
     if !user.guest {
@@ -698,19 +760,25 @@ async fn login<S>(
     conn: &mut Conn<S>,
     site: &Site,
     text: &SessionText,
+    keep_screen: bool,
 ) -> io::Result<Option<SessionUser>>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    for _ in 0..3 {
-        // 清屏后再问用户名：不要把上一次的提示和错误信息越堆越高。
-        conn.draw(std::slice::from_ref(&text.title)).await?;
+    for attempt in 0..3 {
+        // 第一次可以保留 banner 屏（`keep_screen`）；重试时才清屏，
+        // 免得上一次的错误提示越堆越高。
+        if attempt > 0 || !keep_screen {
+            conn.draw(std::slice::from_ref(&text.title)).await?;
+        }
         conn.write_str(&text.login_userid).await?;
         let Some(line) = conn.read_line(true).await? else {
             return Ok(None);
         };
         let userid = trim(&line);
-        if userid.is_empty() {
+        // 空回车 = 游客；直接打 `guest` 也是游客，且**不问口令**
+        // （`etc/issue` 就是这么教用户的："试用请输入 'guest'"）。
+        if userid.is_empty() || userid.eq_ignore_ascii_case(b"guest") {
             return Ok(Some(SessionUser {
                 userid: String::new(),
                 nick: text.guest_name.clone(),
@@ -718,6 +786,14 @@ where
                 userlevel: 0,
                 level: ryst_admin::ExpLevel::None,
             }));
+        }
+
+        // `new` 是注册入口（原版 `src/register.c`），不是用户名。
+        if userid.eq_ignore_ascii_case(b"new") {
+            if let Some(user) = register_flow(conn, site, text).await? {
+                return Ok(Some(user));
+            }
+            continue;
         }
 
         let passwd_path = site.root().join(".PASSWDS");
@@ -769,6 +845,87 @@ where
         }
     }
     Ok(None)
+}
+
+/// 注册新账号：代号 / 口令两遍 / 昵称。成功直接返回登录态。
+async fn register_flow<S>(
+    conn: &mut Conn<S>,
+    site: &Site,
+    text: &SessionText,
+) -> io::Result<Option<SessionUser>>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    // 任何一步失败都回到"代号："重来，而不是把用户踢回登录屏——实测被踢一次
+    // 就得多按一次 `new`，很烦。
+    loop {
+        conn.draw(std::slice::from_ref(&text.reg_title)).await?;
+
+        conn.write_str(&text.reg_userid).await?;
+        let Some(line) = conn.read_line(true).await? else {
+            return Ok(None);
+        };
+        conn.write_str("\r\n").await?;
+        let userid = String::from_utf8_lossy(&trim(&line)).into_owned();
+        if !crate::register::valid_userid(&userid) {
+            conn.draw(std::slice::from_ref(&text.reg_bad_userid))
+                .await?;
+            let _ = conn.read_byte().await?;
+            continue;
+        }
+
+        conn.write_str(&text.reg_password).await?;
+        let Some(first) = conn.read_line(false).await? else {
+            return Ok(None);
+        };
+        conn.write_str("\r\n").await?;
+        conn.write_str(&text.reg_password2).await?;
+        let Some(second) = conn.read_line(false).await? else {
+            return Ok(None);
+        };
+        conn.write_str("\r\n").await?;
+        if first != second {
+            conn.draw(std::slice::from_ref(&text.reg_mismatch)).await?;
+            let _ = conn.read_byte().await?;
+            continue;
+        }
+
+        conn.write_str(&text.reg_nick).await?;
+        let Some(nick_line) = conn.read_line(true).await? else {
+            return Ok(None);
+        };
+        conn.write_str("\r\n").await?;
+        // 昵称走站点编码（GBK）：终端发来的是 GBK 字节，直接 `from_utf8_lossy`
+        // 会变成一串 U+FFFD，再编码回 GBK 就全是 `?`，`nick_bytes` 必判不合法。
+        let nick = ryst_board::decode_gbk(&trim(&nick_line));
+        let password = String::from_utf8_lossy(&first).into_owned();
+
+        let new = crate::register::NewUser {
+            userid: &userid,
+            password: &password,
+            nick: &nick,
+        };
+        match crate::register::append_user(site.root(), &new) {
+            Ok(_) => {
+                let message = text.fill(&text.reg_ok, &[("user", &userid)]);
+                conn.draw(&[message]).await?;
+                let _ = conn.read_byte().await?;
+                // 新账号直接进站：`numlogins` 还是 0，等级就是「新手上路」。
+                return Ok(Some(SessionUser {
+                    userid: userid.clone(),
+                    nick: nick.clone(),
+                    guest: false,
+                    userlevel: crate::register::PERM_DEFAULT | crate::register::PERM_LOGINOK,
+                    level: ryst_admin::ExpLevel::Newbie,
+                }));
+            }
+            Err(error) => {
+                let message = text.fill(&text.reg_failed, &[("error", &error.to_string())]);
+                conn.draw(&[message]).await?;
+                let _ = conn.read_byte().await?;
+            }
+        }
+    }
 }
 
 /// `.PASSWDS` 查找：先精确，再 ASCII 大小写不敏感（YTHT 的登录也接受大小写差异）。
@@ -927,6 +1084,11 @@ where
         }
         if entry.eq_ignore_ascii_case("t") {
             start_talk(conn, site, text, user, talks).await?;
+            continue;
+        }
+        // 大写 `W` 是「观看进站画面」（`bbs.c` 的 `Welcome()`）；小写留给使用者列表。
+        if entry == "W" {
+            crate::welcome::show_menu(conn, site.root(), text).await?;
             continue;
         }
         let Ok(choice) = entry.parse::<usize>() else {
@@ -2466,6 +2628,23 @@ where
         let _ = conn.read_byte().await?;
         return Ok(None);
     }
+    // `PERM_POST` 没开的人本来就发不了帖（`USERPERM()` 零通配语义）。
+    if !ryst_admin::Perms::new(user.userlevel).can_post() {
+        conn.draw(std::slice::from_ref(&text.post_denied)).await?;
+        let _ = conn.read_byte().await?;
+        return Ok(None);
+    }
+    // 版面发文上限：`limitchar` 是「×100」的压缩值，0 表示不限。
+    let limit = usize::from(board.header().limitchar) * 100;
+    if limit > 0 {
+        let used = board.articles().map(|a| a.len()).unwrap_or(0);
+        if used >= limit {
+            let message = text.fill(&text.post_board_full, &[("count", &limit.to_string())]);
+            conn.draw(&[message]).await?;
+            let _ = conn.read_byte().await?;
+            return Ok(None);
+        }
+    }
 
     conn.draw(std::slice::from_ref(&text.post_title)).await?;
     let Some(line) = conn.read_line(true).await? else {
@@ -2557,6 +2736,7 @@ where
             Ok(Ok(Some(byte))) => match byte {
                 b'q' | b'Q' if line.is_empty() => return Ok(ListInput::Line(vec![b'q'])),
                 b'p' | b'P' if line.is_empty() => return Ok(ListInput::Line(vec![b'p'])),
+                b'W' if line.is_empty() => return Ok(ListInput::Line(vec![b'W'])),
                 b'\r' | b'\n' => {
                     conn.eat_line_tail();
                     conn.write_str("\r\n").await?;

@@ -44,7 +44,7 @@ article-list-title = { $board }：{ $count } 篇
 article-list-empty = 这个版面没有文章。
 article-missing = 正文文件读不出来。
 
-list-hint = 回车下一页，数字进入，p 发帖，m 信箱，x 聊天室，t 对聊，M 讯息，N 阅读，q 返回
+list-hint = 回车翻页 数字进入 p发帖 m信箱 x聊天 t对聊 M讯息 N阅读 W画面 q返回
 read-hint = 空格下一页，r 回复，d 删除，E 修改，q 返回
 
 # 删帖/改帖（只有作者本人；版主删帖走 M3 的权限层）
@@ -163,3 +163,20 @@ level-perf-excellent = 太优秀了
 level-perf-pillar = 本站支柱
 level-perf-deity = 神～～
 level-perf-robot = 机器人！
+
+banner-anykey = 输入代号登录，直接回车＝游客，输入 new 注册
+welcome-more = -- 按任意键继续 --
+welcome-missing = 本站还没有进站画面。按任意键继续
+welcome-title = 观看进站画面
+welcome-choose = (1)特殊进站公布栏  (2)本站进站画面 ? : 
+reg-title = 注册新账号（代号用字母开头，3-12 位字母或数字）
+reg-userid = 代号：
+reg-password = 口令（至少 4 位）：
+reg-password2 = 再输一次口令：
+reg-nick = 昵称：
+reg-bad-userid = 代号不合法：首字符字母，其余字母或数字，3-12 位。按任意键重来
+reg-mismatch = 两次口令不一致。按任意键重来
+reg-ok = 注册成功，欢迎 { $user }。按任意键进站
+reg-failed = 注册失败：{ $error }。按任意键重来
+post-denied = 你没有发帖权限。按任意键继续
+post-board-full = 本版文章已达上限（{ $count } 篇），没法再发。按任意键继续

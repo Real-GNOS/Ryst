@@ -42,6 +42,9 @@ fn fixture(dir: &Path, salt: i32, des: bool) -> PathBuf {
         // 等级恒为「新手上路」，黄金不会随日期漂。
         firstlogin: now,
         lastlogin: now,
+        // 普通站友：`PERM_DEFAULT | PERM_LOGINOK`。权限位是 0 的账号连帖都发不了
+        // （`PERM_POST` 没开），fixture 必须是真实站友的样子。
+        userlevel: 0o37,
         ..UserRec::default()
     };
     if des {
@@ -157,6 +160,13 @@ impl Client {
         self.stream.write_all(text.as_bytes()).await.unwrap();
     }
 
+    /// 发站点编码（GBK）的输入：昵称这类字段老终端就是 GBK 字节。
+    async fn send_gbk(&mut self, text: &str) {
+        let (bytes, _, _) = encoding_rs::GBK.encode(text);
+        self.stream.write_all(&bytes).await.unwrap();
+        self.stream.write_all(b"\r").await.unwrap();
+    }
+
     /// 读到出现 `needle` 为止；超时把已收到的内容原样打进 panic，方便定位。
     async fn expect(&mut self, needle: &str) {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
@@ -214,7 +224,6 @@ async fn login_board_list_article_and_quit() {
 
     let mut client = Client::connect(addr).await;
     client.expect("测试站").await;
-    client.send("\r").await;
     client.login("test", "secret").await;
 
     client.expect("欢迎，test（新手上路）").await;
@@ -255,7 +264,6 @@ async fn post_from_session_writes_compatible_article() {
 
     let mut client = Client::connect(addr).await;
     client.expect("测试站").await;
-    client.send("\r").await;
     client.login("test", "secret").await;
     client.expect("版面列表（1 个）").await;
 
@@ -301,7 +309,6 @@ async fn reply_from_reader_keeps_thread() {
 
     let mut client = Client::connect(addr).await;
     client.expect("测试站").await;
-    client.send("\r").await;
     client.login("test", "secret").await;
     client.expect("版面列表（1 个）").await;
     client.send("1\r").await;
@@ -342,7 +349,6 @@ async fn wrong_password_is_reported_and_retry_works() {
 
     let mut client = Client::connect(addr).await;
     client.expect("测试站").await;
-    client.send("\r").await;
     client.login("test", "wrong").await;
     client.expect("口令不对").await;
 
@@ -368,7 +374,6 @@ async fn des_account_is_refused_explicitly() {
 
     let mut client = Client::connect(addr).await;
     client.expect("测试站").await;
-    client.send("\r").await;
     client.login("test", "secret").await;
     client.expect("DES 口令").await;
 }
@@ -403,7 +408,7 @@ async fn crlf_lines_do_not_leave_a_phantom_empty_line() {
 
     let mut client = Client::connect(addr).await;
     client.expect("测试站").await;
-    client.send("\r\n").await; // banner 的“任意键”
+    // banner 后不再有“任意键”这一关，直接问代号。
     client.expect("用户名").await;
     client.send("test\r\n").await;
     client.expect("口令").await;
@@ -432,7 +437,6 @@ async fn mail_send_and_read_from_session() {
 
     let mut client = Client::connect(addr).await;
     client.expect("测试站").await;
-    client.send("\r").await;
     client.login("test", "secret").await;
     client.expect("版面列表").await;
 
@@ -493,7 +497,6 @@ async fn mail_reply_and_delete_from_session() {
     // 先由会话寄一封给自己，再用第二个会话读它、回它、删它。
     let mut writer = Client::connect(addr).await;
     writer.expect("测试站").await;
-    writer.send("\r").await;
     writer.login("test", "secret").await;
     writer.expect("版面列表").await;
     writer.send("m\r").await;
@@ -509,7 +512,6 @@ async fn mail_reply_and_delete_from_session() {
 
     let mut reader = Client::connect(addr).await;
     reader.expect("测试站").await;
-    reader.send("\r").await;
     reader.login("test", "secret").await;
     reader.expect("封未读信件").await; // 版面列表顶行的未读提示
     reader.send("m\r").await;
@@ -634,7 +636,6 @@ async fn style_is_locked() {
 
     let mut client = Client::connect(addr).await;
     client.expect("测试站").await;
-    client.send("\r").await;
     client.login("test", "secret").await;
 
     client.expect("版面列表（1 个）").await;
@@ -851,7 +852,6 @@ async fn colors_are_locked() {
 
     let mut client = Client::connect(addr).await;
     client.expect("测试站").await;
-    client.send("\r").await;
     client.login("test", "secret").await;
 
     client.expect("版面列表（1 个）").await;
@@ -892,7 +892,6 @@ async fn edit_own_article_from_reader() {
 
     let mut client = Client::connect(addr).await;
     client.expect("测试站").await;
-    client.send("\r").await;
     client.login("test", "secret").await;
     client.expect("版面列表").await;
 
@@ -947,7 +946,6 @@ async fn delete_own_article_from_reader() {
 
     let mut client = Client::connect(addr).await;
     client.expect("测试站").await;
-    client.send("\r").await;
     client.login("test", "secret").await;
     client.expect("版面列表").await;
     client.send("1\r").await;
@@ -1008,7 +1006,6 @@ async fn cannot_delete_or_edit_someone_elses_article() {
 
     let mut client = Client::connect(addr).await;
     client.expect("测试站").await;
-    client.send("\r").await;
     client.login("test", "secret").await;
     client.expect("版面列表").await;
     client.send("1\r").await;
@@ -1041,6 +1038,7 @@ fn add_user(bbshome: &Path, userid: &[u8], salt: i32, password: &str) {
         salt,
         firstlogin: now,
         lastlogin: now,
+        userlevel: 0o37,
         ..UserRec::default()
     };
     rec.passwd = hash_password(salt, password.as_bytes());
@@ -1063,7 +1061,6 @@ async fn forward_mail_keeps_prefix_and_original_text() {
 
     let mut client = Client::connect(addr).await;
     client.expect("测试站").await;
-    client.send("\r").await;
     client.login("test", "secret").await;
     client.expect("版面列表").await;
     client.send("m\r").await;
@@ -1117,7 +1114,6 @@ async fn group_send_reaches_every_valid_recipient() {
 
     let mut client = Client::connect(addr).await;
     client.expect("测试站").await;
-    client.send("\r").await;
     client.login("test", "secret").await;
     client.expect("版面列表").await;
     client.send("m\r").await;
@@ -1157,7 +1153,6 @@ async fn recall_replaces_body_with_notice_and_keeps_backup() {
     // test 寄给 other，不读，就地撤回。
     let mut client = Client::connect(addr).await;
     client.expect("测试站").await;
-    client.send("\r").await;
     client.login("test", "secret").await;
     client.expect("版面列表").await;
     client.send("m\r").await;
@@ -1213,7 +1208,6 @@ async fn delete_moves_to_junk_and_j_key_picks_it_back() {
 
     let mut client = Client::connect(addr).await;
     client.expect("测试站").await;
-    client.send("\r").await;
     client.login("test", "secret").await;
     client.expect("版面列表").await;
     client.send("m\r").await;
@@ -1269,7 +1263,6 @@ async fn two_sessions_chat_in_the_same_room() {
 
     let mut a = Client::connect(addr).await;
     a.expect("测试站").await;
-    a.send("\r").await;
     a.login("test", "secret").await;
     a.expect("版面列表").await;
     a.send("x\r").await;
@@ -1279,7 +1272,6 @@ async fn two_sessions_chat_in_the_same_room() {
 
     let mut b = Client::connect(addr).await;
     b.expect("测试站").await;
-    b.send("\r").await;
     b.login("other", "secret").await;
     b.expect("版面列表").await;
     b.send("x\r").await;
@@ -1320,7 +1312,6 @@ async fn message_between_two_sessions() {
 
     let mut sender = Client::connect(addr).await;
     sender.expect("测试站").await;
-    sender.send("\r").await;
     sender.login("ahui", "secret").await;
     sender.expect("版面列表").await;
 
@@ -1335,7 +1326,6 @@ async fn message_between_two_sessions() {
     // 收件人：版面列表多一行未读提示。
     let mut reader = Client::connect(addr).await;
     reader.expect("测试站").await;
-    reader.send("\r").await;
     reader.login("test", "secret").await;
     reader.expect("有 1 条未读讯息").await;
 
@@ -1395,13 +1385,11 @@ async fn two_sessions_talk_half_screen() {
     // 被呼叫人先上线，否则 `ask` 会认为对方不在线。
     let mut callee = Client::connect(addr).await;
     callee.expect("测试站").await;
-    callee.send("\r").await;
     callee.login("ahui", "secret").await;
     callee.expect("版面列表").await;
 
     let mut caller = Client::connect(addr).await;
     caller.expect("测试站").await;
-    caller.send("\r").await;
     caller.login("test", "secret").await;
     caller.expect("版面列表").await;
     caller.send("t\r").await;
@@ -1443,13 +1431,11 @@ async fn talk_style_is_locked() {
 
     let mut callee = Client::connect(addr).await;
     callee.expect("测试站").await;
-    callee.send("\r").await;
     callee.login("ahui", "secret").await;
     callee.expect("版面列表").await;
 
     let mut caller = Client::connect(addr).await;
     caller.expect("测试站").await;
-    caller.send("\r").await;
     caller.login("test", "secret").await;
     caller.expect("版面列表").await;
     caller.send("t\r").await;
@@ -1495,7 +1481,6 @@ async fn blacklist_blocks_talk_and_message() {
 
     let mut client = Client::connect(addr).await;
     client.expect("测试站").await;
-    client.send("\r").await;
     client.login("ahui", "secret").await;
     client.expect("版面列表").await;
 
@@ -1542,7 +1527,6 @@ async fn board_master_can_delete_someone_elses_article() {
 
     let mut client = Client::connect(addr).await;
     client.expect("测试站").await;
-    client.send("\r").await;
     client.login("test", "secret").await;
     client.expect("版面列表").await;
     client.send("1\r").await;
@@ -1581,7 +1565,6 @@ async fn non_master_still_denied() {
 
     let mut client = Client::connect(addr).await;
     client.expect("测试站").await;
-    client.send("\r").await;
     client.login("test", "secret").await;
     client.expect("版面列表").await;
     client.send("1\r").await;
@@ -1590,4 +1573,188 @@ async fn non_master_still_denied() {
     client.expect("hello from article 1000").await;
     client.send("d").await;
     client.expect("只能删除自己的文章").await;
+}
+
+// ---------------- 注册 / 进站画面 / 发帖权限 ----------------
+
+/// `new` 注册一个新账号，注册完直接进站，并且新账号真的能再登录一次。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn register_new_user_writes_passwds_and_can_log_in() {
+    let dir = tempdir("register");
+    let bbshome = fixture(&dir, 0x2468_1357, false);
+    let (addr, listener) = start(&dir, bbshome.clone()).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut client = Client::connect(addr).await;
+    client.expect("测试站").await;
+    client.send("new\r").await;
+    client.expect("注册新账号").await;
+    client.send("alice\r").await;
+    client.expect("口令").await;
+    client.send("pass1234\r").await;
+    client.expect("再输一次口令").await;
+    client.send("pass1234\r").await;
+    client.expect("昵称").await;
+    client.send_gbk("爱丽丝").await;
+    client.expect("注册成功，欢迎 alice").await;
+    client.send("\r").await;
+    client.expect("欢迎，alice（新手上路）").await;
+
+    // 盘上必须有第三条记录（fixture 已有 test + 另一条）。
+    let passwds = std::fs::read(bbshome.join(".PASSWDS")).unwrap();
+    assert_eq!(passwds.len() % 168, 0, "记录长必须仍是 168");
+    let file = ryst_records::passwd::PasswdFile::open(bbshome.join(".PASSWDS")).unwrap();
+    let index = file.find(b"alice").expect("alice 必须落在 .PASSWDS 里");
+    let record = file.get(index).unwrap();
+    assert_ne!(record.salt, 0, "新账号要用 MD5 + salt，不能是 DES 老格式");
+    assert_eq!(record.userid.as_bytes(), b"alice");
+    // 昵称是 GBK 字节，回读必须还原成原字（曾经被 `from_utf8_lossy` 毁成 U+FFFD，
+    // 结果整条注册被判「昵称不合法」）。
+    assert_eq!(ryst_board::decode_gbk(record.username.as_bytes()), "爱丽丝");
+    // `PERM_DEFAULT`（0o37）正好含 `PERM_POST` 与 `PERM_LOGINOK`，但**不含** `PERM_SYSOP`。
+    assert_eq!(record.userlevel, 0o37);
+
+    // 第二个会话用刚注册的账号登录。
+    let mut again = Client::connect(addr).await;
+    again.expect("测试站").await;
+    again.login("alice", "pass1234").await;
+    again.expect("欢迎，alice").await;
+    again.expect("版面列表").await;
+}
+
+/// 重复代号要被挡，且不能把已有记录改坏。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn register_rejects_taken_and_bad_userid() {
+    let dir = tempdir("register-bad");
+    let bbshome = fixture(&dir, 0x1111_2222, false);
+    let (addr, listener) = start(&dir, bbshome.clone()).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let before = std::fs::read(bbshome.join(".PASSWDS")).unwrap();
+
+    let mut client = Client::connect(addr).await;
+    client.expect("测试站").await;
+    client.send("new\r").await;
+    client.expect("注册新账号").await;
+    // 大小写不同也算占用：登录就接受大小写差异。
+    client.send("TEST\r").await;
+    client.expect("口令").await;
+    client.send("pass1234\r").await;
+    client.expect("再输一次口令").await;
+    client.send("pass1234\r").await;
+    client.expect("昵称").await;
+    client.send("冒名\r").await;
+    client.expect("注册失败").await;
+    client.expect("代号已被占用").await;
+    // 失败后回到「代号：」重来，而不是把用户踢回登录屏。
+    client.send("\r").await;
+    client.expect("注册新账号").await;
+    client.expect("代号：").await;
+
+    let after = std::fs::read(bbshome.join(".PASSWDS")).unwrap();
+    assert_eq!(before.len(), after.len(), "失败不能加记录");
+}
+
+/// 登录后自动显示 `<bbshome>/Welcome2`，并且要等一个键才进版面列表。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn welcome2_is_shown_after_login_and_waits_for_a_key() {
+    let dir = tempdir("welcome2");
+    let bbshome = fixture(&dir, 0x1234_9999, false);
+    // 站点文件是 GBK：老站搬过来就是这个编码。
+    let (gbk, _, _) = encoding_rs::GBK.encode("这里是进站画面第二版");
+    std::fs::write(bbshome.join("Welcome2"), &gbk[..]).unwrap();
+    let (addr, listener) = start(&dir, bbshome).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut client = Client::connect(addr).await;
+    client.expect("测试站").await;
+    client.login("test", "secret").await;
+    client.expect("这里是进站画面第二版").await;
+    // 还没按键，版面列表不该出来。
+    client.settle().await;
+    assert!(
+        !client.seen.contains("版面列表"),
+        "进站画面必须等按键，不能自己滑过去：{:?}",
+        client.seen
+    );
+    client.send("\r").await;
+    client.expect("版面列表").await;
+}
+
+/// `W` 键：`etc/Welcome2` 存在时问 `[1]`/`[2]`，选 `2` 看新画面。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn welcome_menu_offers_two_screens() {
+    let dir = tempdir("welcome-menu");
+    let bbshome = fixture(&dir, 0x2222_3333, false);
+    std::fs::create_dir_all(bbshome.join("etc")).unwrap();
+    let (old, _, _) = encoding_rs::GBK.encode("旧画面：欢迎老站友");
+    let (new, _, _) = encoding_rs::GBK.encode("新画面：欢迎新站友");
+    std::fs::write(bbshome.join("etc/Welcome"), &old[..]).unwrap();
+    std::fs::write(bbshome.join("etc/Welcome2"), &new[..]).unwrap();
+    let (addr, listener) = start(&dir, bbshome).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut client = Client::connect(addr).await;
+    client.expect("测试站").await;
+    client.login("test", "secret").await;
+    client.expect("版面列表").await;
+    client.send("W").await;
+    client.expect("观看进站画面").await;
+    client.send("2").await;
+    client.expect("新画面：欢迎新站友").await;
+    client.send("\r").await;
+    client.expect("版面列表").await;
+}
+
+/// 没有 `PERM_POST` 的账号按 `p` 要被挡，不能进编辑器。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn posting_without_perm_perm_is_refused() {
+    let dir = tempdir("postdenied");
+    let bbshome = fixture(&dir, 0x5555_6666, false);
+    // 把 test 的发帖位摘掉：`PERM_POST` 是 0o10。
+    let mut file = ryst_records::passwd::PasswdFile::open(bbshome.join(".PASSWDS")).unwrap();
+    let index = file.find(b"test").unwrap();
+    let mut record = file.get(index).unwrap();
+    record.userlevel &= !0o10;
+    file.set(index, &record).unwrap();
+    file.save().unwrap();
+
+    let (addr, listener) = start(&dir, bbshome).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut client = Client::connect(addr).await;
+    client.expect("测试站").await;
+    client.login("test", "secret").await;
+    client.expect("版面列表").await;
+    client.send("1\r").await;
+    client.expect("测试版：2 篇").await;
+    client.send("p").await;
+    client.expect("你没有发帖权限").await;
+    // 没有进标题输入。
+    client.settle().await;
+    assert!(!client.seen.contains("标题："), "不该进发帖流程");
 }

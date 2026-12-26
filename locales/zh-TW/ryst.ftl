@@ -43,7 +43,7 @@ article-list-title = { $board }：{ $count } 篇
 article-list-empty = 這個看板沒有文章。
 article-missing = 正文檔案讀不出來。
 
-list-hint = Enter 下一頁，數字進入，p 發文，m 信箱，x 聊天室，t 對聊，M 訊息，N 閱讀，q 返回
+list-hint = Enter 翻頁 數字進入 p發文 m信箱 x聊天 t對聊 M訊息 N閱讀 W畫面 q返回
 read-hint = 空白鍵下一頁，r 回覆，d 刪除，E 修改，q 返回
 
 # 刪帖/改帖（只有作者本人；版主刪帖走 M3 的權限層）
@@ -162,3 +162,20 @@ level-perf-excellent = 太優秀了
 level-perf-pillar = 本站支柱
 level-perf-deity = 神～～
 level-perf-robot = 機器人！
+
+banner-anykey = 輸入代號登入，直接 Enter＝遊客，輸入 new 註冊
+welcome-more = -- 按任意鍵繼續 --
+welcome-missing = 本站還沒有進站畫面。按任意鍵繼續
+welcome-title = 觀看進站畫面
+welcome-choose = (1)特殊進站公佈欄  (2)本站進站畫面 ? : 
+reg-title = 註冊新帳號（代號用字母開頭，3-12 位字母或數字）
+reg-userid = 代號：
+reg-password = 口令（至少 4 位）：
+reg-password2 = 再輸一次口令：
+reg-nick = 暱稱：
+reg-bad-userid = 代號不合法：首字元字母，其餘字母或數字，3-12 位。按任意鍵重來
+reg-mismatch = 兩次口令不一致。按任意鍵重來
+reg-ok = 註冊成功，歡迎 { $user }。按任意鍵進站
+reg-failed = 註冊失敗：{ $error }。按任意鍵重來
+post-denied = 你沒有發文權限。按任意鍵繼續
+post-board-full = 本版文章已達上限（{ $count } 篇），沒法再發。按任意鍵繼續

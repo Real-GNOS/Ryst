@@ -45,7 +45,7 @@ article-list-title = { $board }: { $count } posts
 article-list-empty = This board has no posts.
 article-missing = The post body cannot be read.
 
-list-hint = Enter = next page, number = open, p = post, m = mail, x = chat, t = talk, M = message, N = read, q = back
+list-hint = Enter next  num open  p post  m mail  x chat  t talk  M msg  N read  W welcome  q back
 read-hint = Space = next page, r = reply, d = delete, E = edit, q = back
 
 # Delete / edit (author only; moderator delete lands with the M3 permission layer)
@@ -164,3 +164,20 @@ level-perf-excellent = outstanding
 level-perf-pillar = pillar of the site
 level-perf-deity = divine
 level-perf-robot = a robot!
+
+banner-anykey = Type your ID to log in, Enter = guest, new = register
+welcome-more = -- press any key --
+welcome-missing = This site has no welcome screen yet. Press any key.
+welcome-title = Login screens
+welcome-choose = (1) Special login announcement  (2) Site login screen ? : 
+reg-title = Register a new account (3-12 letters/digits, starting with a letter)
+reg-userid = User ID: 
+reg-password = Password (at least 4 characters): 
+reg-password2 = Password again: 
+reg-nick = Nickname: 
+reg-bad-userid = Invalid ID: first character a letter, the rest letters or digits, 3-12 long. Press any key to retry.
+reg-mismatch = The two passwords differ. Press any key to retry.
+reg-ok = Registered, welcome { $user }. Press any key to enter.
+reg-failed = Registration failed: { $error }. Press any key to retry.
+post-denied = You are not allowed to post on this site. Press any key.
+post-board-full = This board already has { $count } articles, the limit. Press any key.

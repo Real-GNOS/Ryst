@@ -538,7 +538,9 @@ dependencies = [
 name = "ryst-server"
 version = "0.1.0"
 dependencies = [
+ "encoding_rs",
  "fluent-bundle",
+ "fs2",
  "ryst-admin",
  "ryst-board",
  "ryst-chat",

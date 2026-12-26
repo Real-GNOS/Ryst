@@ -25,7 +25,9 @@ use thiserror::Error;
 use tokio::net::TcpListener;
 
 pub mod chatd;
+pub mod register;
 pub mod session;
+pub mod welcome;
 
 pub use session::{SessionText, SessionUser, SiteInfo, run_session};
 

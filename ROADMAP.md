@@ -155,6 +155,13 @@ M2 刻意顺延（写进未做项，不是遗漏）：编辑器区块选择/剪�
         `tools/perm_probe.c` 实测、`tests/perms.rs` 逐值钉死（见 `docs/records/perms.md`）
   - [x] 版主判定 `board_master_of()`：`.BOARDS` 的 `bm[16][13]`，空槽不判主、字节比较
   - [x] 接线：读帖页 `d` 允许本版版主/站长删别人的帖（进 `.DELETED`，作者自删仍进 `.JUNK`）
+  - [x] **注册系统** `ryst-server::register`：`new` → 代号 / 口令两遍 / 昵称，
+        `.PASSWDS.lock` 独占锁内重读→查重（大小写不敏感）→`resize` 重建→`set`→`save`；
+        新记录 `PERM_DEFAULT|PERM_LOGINOK`、MD5+salt；失败回「代号」重来而不是踢回登录屏
+  - [x] **登录屏与进站画面**：banner 一屏画完直接问代号（去掉「按任意键」吞首字符的老毛病），
+        `Conn::draw` 末行不带换行（否则真终端滚屏顶掉 banner 首行）；
+        登录后自动 `<bbshome>/Welcome2`，`W` 键 → `(1)特殊进站公布栏 (2)本站进站画面`（同 `bbs.c`）
+  - [x] 发帖前置校验：`can_post()` 与 `limitchar * 100` 篇上限提示（`post-denied`/`post-board-full`）
   - [ ] 站务菜单 `station.c`、投票、封禁（依赖 M3 的 utmp 与使用者列表）
 - [ ] `ryst-ssh`：`russh` 接入，与 telnet 共用会话层
 - [ ] `ryst-http`：`axum` 只读 Web（版面列表、文章阅读）
