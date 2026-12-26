@@ -375,3 +375,63 @@ async fn crlf_lines_do_not_leave_a_phantom_empty_line() {
     client.send("q").await;
     client.expect("再见").await;
 }
+
+/// 站内信：`m` 进信箱 → `s` 写信 → 落盘 → 列表里能读到并打开。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mail_send_and_read_from_session() {
+    let dir = tempdir("mail");
+    let bbshome = fixture(&dir, 0x2222_3333, false);
+    let (addr, listener) = start(&dir, bbshome.clone()).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(150)).await;
+
+    let mut client = Client::connect(addr).await;
+    client.expect("测试站").await;
+    client.send("\r").await;
+    client.login("test", "secret").await;
+    client.expect("版面列表").await;
+
+    client.send("m\r").await;
+    client.expect("信箱").await;
+    client.expect("信箱是空的").await; // 新用户没有信
+
+    client.send("s\r").await;
+    client.expect("收信人").await;
+    client.send("test\r").await;
+    client.expect("标题").await;
+    client.send("自寄一封信\r").await;
+    client.expect("正文").await;
+    client.send("第一行\r.\r").await;
+    client.expect("已寄给 test").await;
+
+    // 寄完回到列表：应有 1 封，标题是 GBK 写盘再读出来的。
+    client.send("\r").await;
+    client.expect("信箱：1 封").await;
+    client.expect("自寄一封信").await;
+
+    client.send("1\r").await;
+    client.expect("第一行").await;
+    client.send("q").await;
+    client.expect("信箱").await;
+    client.send("q").await;
+    client.expect("版面列表").await;
+
+    // 磁盘上的落点必须符合 YTHT 布局。
+    let box_dir = bbshome.join("mail/T/test");
+    assert!(box_dir.is_dir(), "信箱目录应为 mail/T/test");
+    assert!(box_dir.join(".DIR").is_file());
+    let names: Vec<String> = std::fs::read_dir(&box_dir)
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into_owned()))
+        .collect();
+    assert!(
+        names
+            .iter()
+            .any(|n| n.starts_with("M.") && n.ends_with(".A")),
+        "应有 M.<filetime>.A：{names:?}"
+    );
+}

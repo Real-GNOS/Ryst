@@ -21,12 +21,13 @@ cargo run -p ryst-cli -- --lang zh-TW
 | crate | 职责 | 状态 |
 |---|---|---|
 | `ryst-i18n` | Fluent 加载、locale 协商、三语漂移测试 | 完成 |
-| `ryst-records` | `.PASSWDS`（168/128 双 ABI）、`.BOARDS`、`.DIR`、`sizebyte`、口令 MD5、`userdata`、`flock` 锁 | 完成（`bcache` 未做） |
-| `ryst-board` | 版面表、文章列表、正文读取（GBK→UTF-8） | 完成（只读） |
+| `ryst-records` | `.PASSWDS`（168/128 双 ABI）、`.BOARDS`、`.DIR`（含追加记录）、`sizebyte`、口令 MD5、`userdata`、`flock` 锁 | 完成 |
+| `ryst-board` | 版面表、文章列表、正文读取（GBK→UTF-8）、发帖/回复落盘、`bcache` 语义 | 完成（M1 + M2 发帖） |
+| `ryst-mail` | 站内信件：`mail/<X>/<userid>/.DIR` + `M.<filetime>.A`（`mail.c` 等价） | 完成（收发/读） |
 | `ryst-tui` | 80×24 cell 屏、全角续格、grapheme 断行、翻页器 | 完成（版式与输出未做） |
 | `ryst-telnet` | `IAC` 协商、`NAWS`/`TTYPE` | 完成 |
-| `ryst-server` | 配置、banner 热重载、监听、会话循环（登录→版面→文章→正文） | 完成（M1 只读） |
-| `ryst-cli` | 产 bin `ryst`；`serve`、`--check <bbshome>` | 完成 |
+| `ryst-server` | 配置、banner 热重载、监听、会话循环（登录→版面→文章→正文→发帖/回复→站内信） | 完成（M1 + M2 前半） |
+| `ryst-cli` | 产 bin `ryst`；`serve`、`--check <bbshome>`、`--dump <bbshome>`（互操作清单） | 完成 |
 
 ## 跑起来（服务端）
 

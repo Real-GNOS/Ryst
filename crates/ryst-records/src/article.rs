@@ -320,3 +320,39 @@ impl BoardDir {
         &self.path
     }
 }
+
+/// 追加一条 128 字节记录（`record.c:123` `append_record_callback` 的语义）：
+/// `O_APPEND` + 排他 `flock`，写完解锁。
+///
+/// 为什么必须 `flock`：多个会话可能同时往同一个 `.DIR` 追加；`O_APPEND` 只保证
+/// 单次 write 不交错，不保证“先算 filetime 再写”的整段不被打断。锁粒度是整个文件，
+/// 和 C 侧一致。
+pub fn append_record<R: AsRef<std::path::Path>>(
+    path: R,
+    record: &ArticleHeader,
+) -> Result<(), crate::RecordError> {
+    use fs2::FileExt;
+    let path = path.as_ref();
+    let file = std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .map_err(|source| crate::RecordError::Io {
+            path: path.display().to_string(),
+            source,
+        })?;
+    file.lock_exclusive()
+        .map_err(|source| crate::RecordError::Io {
+            path: path.display().to_string(),
+            source,
+        })?;
+    let mut buf = [0u8; FILEHEADER_LEN];
+    record.write_to(&mut buf);
+    let result = std::io::Write::write_all(&mut &file, &buf);
+    let _ = fs2::FileExt::unlock(&file);
+    result.map_err(|source| crate::RecordError::Io {
+        path: path.display().to_string(),
+        source,
+    })
+}

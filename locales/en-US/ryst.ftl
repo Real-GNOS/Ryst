@@ -45,7 +45,7 @@ article-list-title = { $board }: { $count } posts
 article-list-empty = This board has no posts.
 article-missing = The post body cannot be read.
 
-list-hint = Enter = next page, number = open, p = post, q = back
+list-hint = Enter = next page, number = open, p = post, m = mail, q = back
 read-hint = Space = next page, r = reply, q = back
 site-error = Cannot read the site data: { $error }
 enter-hint = Press any key to continue
@@ -55,3 +55,13 @@ post-ok = Posted, filetime={ $filetime }. Press any key
 post-failed = Post failed: { $error }. Press any key
 post-guest = Guests cannot post. Press any key
 reply-prefix = Re:
+
+mail-list-title = Mailbox: { $count } message(s)
+mail-list-empty = Your mailbox is empty.
+mail-list-hint = number = read, s = send, q = back
+mail-read-hint = Space = next page, q = back
+mail-send-to = To:
+mail-no-user = No such user: { $user }
+mail-sent = Sent to { $user }, filetime={ $filetime }.
+mail-send-failed = Send failed: { $error }
+mail-guest = Guests have no mailbox. Press any key

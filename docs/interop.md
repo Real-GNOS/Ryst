@@ -47,3 +47,16 @@ A|Test|1798297356|test|M2互操作帖
 - **写方向**：Ryst `Board::post` 写出的 `.DIR` 记录与正文文件，YTHT 的结构体读得懂；正文头部三行是 GBK，`发信人: test (), 信区: Test` / `标  题: M2互操作帖` / `发信站: Ryst (Sat Dec 26 15:02:36 2026), 本站(ryst.local)`，与 `src/edit.c` 的 `write_header()` 同格式（「标  题」中间两个空格）。
 
 未覆盖：真实站点数据（尚无快照）、`.PASSWDS` 写回后的 C 侧读回（M2 做 `numposts` 自增时补）、文章正文分页/删除标记（`.DELETED`）的写回。
+
+## 信箱（M2）
+
+信箱用同一套 128 B 记录，只是目录换成 `mail/<大写首字母>/<userid>`。C 侧加了 `@userid` 分支：
+
+```sh
+/tmp/read_back <bbshome> @test
+M|test|1798297719|test|给 test 的信
+```
+
+Ryst 会话里寄出的一封（`m` → `s` → 收信人 → 标题 → 正文 → `.`）落盘为
+`mail/T/test/M.1798297719.A`，头三行是 `寄信人: test ()` / `标  题: 给 test 的信` /
+`发信站: Ryst (Sat Dec 26 15:08:39 2026)`，YTHT 的结构体读得出记录，正文也能按 GBK 读回。

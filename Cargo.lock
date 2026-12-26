@@ -396,6 +396,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ryst-mail"
+version = "0.1.0"
+dependencies = [
+ "ryst-board",
+ "ryst-records",
+]
+
+[[package]]
 name = "ryst-records"
 version = "0.1.0"
 dependencies = [
@@ -411,6 +419,7 @@ dependencies = [
  "fluent-bundle",
  "ryst-board",
  "ryst-i18n",
+ "ryst-mail",
  "ryst-records",
  "ryst-telnet",
  "ryst-tui",

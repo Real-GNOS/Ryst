@@ -1,0 +1,12 @@
+[package]
+name = "ryst-mail"
+description = "站内信件：<bbshome>/mail/<X>/<userid>/.DIR + M.<filetime>.A（YTHT libythtbbs/mail.c 等价）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ryst-records = { path = "../ryst-records" }
+ryst-board = { path = "../ryst-board" }

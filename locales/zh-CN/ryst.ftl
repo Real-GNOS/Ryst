@@ -44,7 +44,7 @@ article-list-title = { $board }：{ $count } 篇
 article-list-empty = 这个版面没有文章。
 article-missing = 正文文件读不出来。
 
-list-hint = 回车下一页，数字进入，p 发帖，q 返回
+list-hint = 回车下一页，数字进入，p 发帖，m 信箱，q 返回
 read-hint = 空格下一页，r 回复，q 返回
 site-error = 站点数据读不出来：{ $error }
 enter-hint = 按任意键继续
@@ -54,3 +54,13 @@ post-ok = 已发表，filetime={ $filetime }。按任意键继续
 post-failed = 发帖失败：{ $error }。按任意键继续
 post-guest = 游客不能发帖。按任意键继续
 reply-prefix = Re:
+
+mail-list-title = 信箱：{ $count } 封
+mail-list-empty = 信箱是空的。
+mail-list-hint = 数字读信，s 写信，q 返回
+mail-read-hint = 空格下一页，q 返回
+mail-send-to = 收信人：
+mail-no-user = 没有这个用户：{ $user }
+mail-sent = 已寄给 { $user }，filetime={ $filetime }。
+mail-send-failed = 寄信失败：{ $error }
+mail-guest = 游客没有信箱。按任意键继续

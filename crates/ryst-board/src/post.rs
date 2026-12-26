@@ -30,10 +30,10 @@
 //! 顺序反过来会出现“索引里有、正文没有”的文章——读者点进去就是坏帖。
 
 use std::io::Write;
-use std::path::Path;
 
 use ryst_records::RecordError;
-use ryst_records::article::{ArticleHeader, BoardDir, FILEHEADER_LEN};
+use ryst_records::article::{self, ArticleHeader, BoardDir};
+use ryst_records::sizebyte::numbyte;
 
 use crate::Board;
 
@@ -80,7 +80,11 @@ pub fn encode_gbk(text: &str) -> Result<Vec<u8>, RecordError> {
 ///
 /// 自己算而不是引 `time` crate：这里只要 `%a %b %e %H:%M:%S %Y` 一个格式，
 /// 而 `chrono`/`time` 的本地时区支持会拖进一堆平台代码。
-fn ctime_like(secs: i64) -> String {
+/// `ctime()` 的等价物（C 的 24 字节格式：`Thu Dec 26 14:58:34 2026`）。
+///
+/// 自己算而不引 `time`/`chrono`：只需要这一种格式，且要保证日号用空格补齐（`%e`）。
+#[must_use]
+pub fn ctime_like(secs: i64) -> String {
     let days = secs.div_euclid(86_400);
     let rem = secs.rem_euclid(86_400);
     let (hour, minute, second) = (rem / 3600, (rem % 3600) / 60, rem % 60);
@@ -140,6 +144,7 @@ impl Board {
         });
         let mut filetime = now as i32;
         let mut created = None;
+        let mut text_len = 0_u32;
         for _ in 0..1024 {
             if existing.find_by_filetime(filetime).is_some() {
                 filetime += 1;
@@ -148,6 +153,7 @@ impl Board {
             let text = render(post, self.name(), &title_bytes, &body_bytes, filetime);
             match self.create_body_file(filetime, &text) {
                 Ok(()) => {
+                    text_len = u32::try_from(text.len()).unwrap_or(u32::MAX);
                     created = Some(text);
                     break;
                 }
@@ -188,11 +194,12 @@ impl Board {
             .unwrap_or(owner_bytes.len());
         let n = cut.min(13);
         record.owner[..n].copy_from_slice(&owner_bytes[..n]);
-        // sizebyte 是分档编码，先按 0 写：YTHT 只在列表里用它估长度。
-        record.sizebyte = 0;
+        // `sizebyte` 是 `numbyte(正文文件字节数)` 的分档编码（`src/post.c` 写记录时同款），
+        // 不是 0：0 会让 YTHT 的列表把每篇帖都显示成“空”。
+        record.sizebyte = numbyte(text_len);
         record.accessed = ryst_records::article::FH_READ;
 
-        append_dir_record(&dir_path, &record)?;
+        article::append_record(&dir_path, &record)?;
         Ok(Posted { header: record })
     }
 
@@ -256,6 +263,12 @@ fn render(post: &Post<'_>, board: &str, title: &[u8], body: &[u8], filetime: i32
     out
 }
 
+/// 当前时间的 `ctime()` 形式，写发信头用。
+#[must_use]
+pub fn ctime_now() -> String {
+    ctime_like(now_secs())
+}
+
 fn now_secs() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -264,28 +277,31 @@ fn now_secs() -> i64 {
 }
 
 /// `append_record_callback` 的等价物：`O_APPEND` + `flock(LOCK_EX)`。
-fn append_dir_record(path: &Path, record: &ArticleHeader) -> Result<(), RecordError> {
-    use fs2::FileExt;
-    let file = std::fs::OpenOptions::new()
-        .append(true)
-        .create(true)
-        .open(path)
-        .map_err(|source| RecordError::Io {
+/// `numposts` 自增：`post.c` 发完帖会 `user->numposts++` 并写回 `.PASSWDS`。
+///
+/// 整段在 `.PASSWDS.lock` 的排他锁里做（`lock_passwd()` 语义）：读 → 改一条 →
+/// 整文件写回。失败**不能**让已经落盘的帖子作废，所以调用方只记日志。
+pub fn bump_numposts(root: &std::path::Path, userid: &str) -> Result<u32, RecordError> {
+    let _lock = ryst_records::lock::PasswdLock::acquire(root)?;
+    let path = root.join(".PASSWDS");
+    let mut file = ryst_records::passwd::PasswdFile::open(&path)?;
+    let key = encode_gbk(userid)?;
+    let Some(index) = file.find(&key) else {
+        return Err(RecordError::Io {
             path: path.display().to_string(),
-            source,
-        })?;
-    file.lock_exclusive().map_err(|source| RecordError::Io {
-        path: path.display().to_string(),
-        source,
-    })?;
-    let mut buf = [0u8; FILEHEADER_LEN];
-    record.write_to(&mut buf);
-    let result = std::io::Write::write_all(&mut &file, &buf);
-    let _ = fs2::FileExt::unlock(&file);
-    result.map_err(|source| RecordError::Io {
-        path: path.display().to_string(),
-        source,
-    })
+            source: std::io::Error::new(std::io::ErrorKind::NotFound, "没有这个用户"),
+        });
+    };
+    let Some(mut record) = file.iter().nth(index) else {
+        return Err(RecordError::Io {
+            path: path.display().to_string(),
+            source: std::io::Error::new(std::io::ErrorKind::NotFound, "没有这个用户"),
+        });
+    };
+    record.numposts = record.numposts.saturating_add(1);
+    file.set(index, &record)?;
+    file.save()?;
+    Ok(record.numposts)
 }
 
 #[cfg(test)]

@@ -99,9 +99,7 @@ fn main() -> ExitCode {
     // `ryst serve` 的 stdout 留给日志：不要把 i18n 演示文案喷进服务端输出。
     if cli.command.is_some() {
         return match cli.command {
-            Some(Command::Serve { config, listen }) => {
-                run_serve(&i18n, config, listen, lang_flag)
-            }
+            Some(Command::Serve { config, listen }) => run_serve(&i18n, config, listen, lang_flag),
             None => ExitCode::SUCCESS,
         };
     }
@@ -305,9 +303,10 @@ fn dump_bbshome(bbshome: &str) -> ExitCode {
         let _ = out.write_all(title);
         let _ = out.write_all(b"\n");
 
-        let dir_path = root.join("boards").join(
-            String::from_utf8_lossy(name).into_owned(),
-        ).join(".DIR");
+        let dir_path = root
+            .join("boards")
+            .join(String::from_utf8_lossy(name).into_owned())
+            .join(".DIR");
         let dir = match BoardDir::open(&dir_path) {
             Ok(dir) => dir,
             Err(_) => continue,

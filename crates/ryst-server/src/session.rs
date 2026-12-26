@@ -88,6 +88,24 @@ pub struct SessionText {
     pub post_guest: String,
     /// 回复标题前缀。
     pub reply_prefix: String,
+    /// 信箱列表标题模板，`{count}`。
+    pub mail_list_title: String,
+    /// 信箱是空的。
+    pub mail_list_empty: String,
+    /// 信箱底部提示。
+    pub mail_list_hint: String,
+    /// 读信页底部提示。
+    pub mail_read_hint: String,
+    /// 收信人提示。
+    pub mail_send_to: String,
+    /// 收信人不存在模板，`{user}`。
+    pub mail_no_user: String,
+    /// 寄信成功模板，`{user}`、`{filetime}`。
+    pub mail_sent: String,
+    /// 寄信失败模板，`{error}`。
+    pub mail_send_failed: String,
+    /// 游客没有信箱。
+    pub mail_guest: String,
 }
 
 impl SessionText {
@@ -122,6 +140,18 @@ impl SessionText {
             post_failed: i18n.text("post-failed", Some(&placeholder("error"))),
             post_guest: i18n.text("post-guest", None),
             reply_prefix: i18n.text("reply-prefix", None),
+            mail_list_title: i18n.text("mail-list-title", Some(&placeholder("count"))),
+            mail_list_empty: i18n.text("mail-list-empty", None),
+            mail_list_hint: i18n.text("mail-list-hint", None),
+            mail_read_hint: i18n.text("mail-read-hint", None),
+            mail_send_to: i18n.text("mail-send-to", None),
+            mail_no_user: i18n.text("mail-no-user", Some(&placeholder("user"))),
+            mail_sent: i18n.text(
+                "mail-sent",
+                Some(&args(&[("user", "{user}"), ("filetime", "{filetime}")])),
+            ),
+            mail_send_failed: i18n.text("mail-send-failed", Some(&placeholder("error"))),
+            mail_guest: i18n.text("mail-guest", None),
         }
     }
 
@@ -539,6 +569,10 @@ where
             page = (page + 1) % pages;
             continue;
         }
+        if entry.eq_ignore_ascii_case("m") {
+            mail_loop(conn, site, text, user, info).await?;
+            continue;
+        }
         let Ok(choice) = entry.parse::<usize>() else {
             continue;
         };
@@ -656,6 +690,239 @@ where
     }
 }
 
+/// 把正文按 cell 宽度折行，保留空行（`more.c` 的一行一屏）。
+fn wrap_body(body: &str, cols: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    for line in body.split('\n') {
+        let line = line.trim_end_matches('\r');
+        let wrapped = wrap_cells(line, cols);
+        if wrapped.is_empty() {
+            lines.push(String::new());
+        } else {
+            lines.extend(wrapped);
+        }
+    }
+    lines
+}
+
+/// 只读分页：`more.c` 的翻页键位，`q` 退出。信箱读信直接用它。
+async fn page_body<S>(conn: &mut Conn<S>, header: &str, body: &str, hint: &str) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let lines = wrap_body(body, conn.cols);
+    let body_rows = conn.rows.saturating_sub(2).max(1);
+    let max_offset = lines.len().saturating_sub(body_rows);
+    let mut offset = 0usize;
+    loop {
+        let mut screen = vec![header.to_owned()];
+        screen.extend(lines[offset..].iter().take(body_rows).cloned());
+        let footer = if offset >= max_offset {
+            hint.to_owned()
+        } else {
+            let percent = offset
+                .checked_mul(100)
+                .and_then(|value| value.checked_div(max_offset))
+                .unwrap_or(100);
+            format!("--More--({percent}%)")
+        };
+        screen.push(footer);
+        conn.draw(&screen).await?;
+        let Some(byte) = conn.read_byte().await? else {
+            return Ok(());
+        };
+        match PagerKey::from_byte(byte) {
+            Some(PagerKey::Space) => {
+                offset = (offset + body_rows.saturating_sub(1)).min(max_offset)
+            }
+            Some(PagerKey::Down) => offset = (offset + 1).min(max_offset),
+            Some(PagerKey::Up) => offset = offset.saturating_sub(1),
+            Some(PagerKey::PageUp) => offset = offset.saturating_sub(body_rows.saturating_sub(1)),
+            Some(PagerKey::End) => offset = max_offset,
+            Some(PagerKey::Home) => offset = 0,
+            Some(PagerKey::Quit) => return Ok(()),
+            None => continue,
+        }
+    }
+}
+
+/// 信箱：列表 → 读信；`s` 写信。
+async fn mail_loop<S>(
+    conn: &mut Conn<S>,
+    site: &Site,
+    text: &SessionText,
+    user: &SessionUser,
+    info: &SiteInfo,
+) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    if user.guest {
+        conn.draw(std::slice::from_ref(&text.mail_guest)).await?;
+        let _ = conn.read_byte().await?;
+        return Ok(());
+    }
+    let mailbox = ryst_mail::Mailbox::new(site.root(), &user.userid);
+    let mut page = 0usize;
+    loop {
+        let mails = match mailbox.mails() {
+            Ok(mails) => mails,
+            Err(error) => {
+                let message = text.fill(&text.site_error, &[("error", &error.to_string())]);
+                conn.draw(&[message]).await?;
+                let _ = conn.read_byte().await?;
+                return Ok(());
+            }
+        };
+        let rows = page_rows(conn.rows);
+        let pages = mails.len().div_ceil(rows).max(1);
+        page %= pages;
+        if mails.is_empty() {
+            conn.draw(&[
+                text.fill(&text.mail_list_title, &[("count", "0")]),
+                text.mail_list_empty.clone(),
+                text.mail_list_hint.clone(),
+            ])
+            .await?;
+        } else {
+            // 信箱列表新信在上：YTHT 的 mail 列表就是这个习惯。
+            let mut lines = vec![text.fill(
+                &text.mail_list_title,
+                &[("count", &mails.len().to_string())],
+            )];
+            let start = page * rows;
+            for (offset, mail) in mails.iter().rev().skip(start).take(rows).enumerate() {
+                lines.push(format!(
+                    "{:>3}  {} {}",
+                    offset + 1,
+                    ryst_board::author_of(&mail.header),
+                    ryst_board::title_of(&mail.header)
+                ));
+            }
+            lines.push(text.mail_list_hint.clone());
+            conn.draw(&lines).await?;
+        }
+
+        let Some(line) = conn.read_command().await? else {
+            return Ok(());
+        };
+        let input = trim(&line);
+        let entry = String::from_utf8_lossy(&input).into_owned();
+        if entry.eq_ignore_ascii_case("q") {
+            return Ok(());
+        }
+        if entry.eq_ignore_ascii_case("s") {
+            compose_and_send(conn, site, text, user, info).await?;
+            continue;
+        }
+        if entry.is_empty() {
+            page = (page + 1) % pages;
+            continue;
+        }
+        let Ok(choice) = entry.parse::<usize>() else {
+            continue;
+        };
+        let index = mails.len().saturating_sub(page * rows + choice);
+        if choice == 0 || index >= mails.len() {
+            continue;
+        }
+        let mail = &mails[index];
+        let header = format!(
+            "{}  {} ({})",
+            ryst_board::title_of(&mail.header),
+            ryst_board::author_of(&mail.header),
+            mail.header.filetime
+        );
+        page_body(conn, &header, &mail.body, &text.mail_read_hint).await?;
+    }
+}
+
+/// 写信：收信人 → 标题 → 多行正文（单独一行 `.` 结束）。
+async fn compose_and_send<S>(
+    conn: &mut Conn<S>,
+    site: &Site,
+    text: &SessionText,
+    user: &SessionUser,
+    info: &SiteInfo,
+) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    conn.draw(std::slice::from_ref(&text.mail_send_to)).await?;
+    let Some(line) = conn.read_line(true).await? else {
+        return Ok(());
+    };
+    let to = String::from_utf8_lossy(&trim(&line)).into_owned();
+    let to = to.trim().to_owned();
+    // 收信人必须存在：YTHT 在投递前 `getuser()` 查过。
+    let passwd = match ryst_records::passwd::PasswdFile::open(site.root().join(".PASSWDS")) {
+        Ok(passwd) => passwd,
+        Err(error) => {
+            let message = text.fill(&text.site_error, &[("error", &error.to_string())]);
+            conn.draw(&[message]).await?;
+            let _ = conn.read_byte().await?;
+            return Ok(());
+        }
+    };
+    if to.is_empty() || passwd.find(to.as_bytes()).is_none() {
+        let message = text.fill(&text.mail_no_user, &[("user", &to)]);
+        conn.draw(&[message, text.enter_hint.clone()]).await?;
+        let _ = conn.read_byte().await?;
+        return Ok(());
+    }
+
+    conn.draw(std::slice::from_ref(&text.post_title)).await?;
+    let Some(line) = conn.read_line(true).await? else {
+        return Ok(());
+    };
+    let title = String::from_utf8_lossy(&trim(&line)).into_owned();
+    if title.is_empty() {
+        return Ok(());
+    }
+
+    conn.draw(std::slice::from_ref(&text.post_body)).await?;
+    let mut body = String::new();
+    loop {
+        let Some(line) = conn.read_line(true).await? else {
+            return Ok(());
+        };
+        let line = String::from_utf8_lossy(&line).into_owned();
+        let line = line.trim_end_matches('\r');
+        if line.trim() == "." {
+            break;
+        }
+        body.push_str(line);
+        body.push('\n');
+    }
+
+    let mailbox = ryst_mail::Mailbox::new(site.root(), &to);
+    let (message, created) =
+        match mailbox.send(&user.userid, &user.nick, &title, &body, &info.name, false) {
+            Ok(filetime) => {
+                // 收信人的 `mailsize` 加上这封信（`update_mailsize_up()`）。
+                let size = u32::try_from(body.len()).unwrap_or(u32::MAX);
+                if let Err(error) = ryst_mail::bump_mailsize(site.root(), &to, size) {
+                    eprintln!("ryst: 更新 mailsize 失败：{error}");
+                }
+                (
+                    text.fill(
+                        &text.mail_sent,
+                        &[("user", &to), ("filetime", &filetime.to_string())],
+                    ),
+                    Some(()),
+                )
+            }
+            Err(error) => (
+                text.fill(&text.mail_send_failed, &[("error", &error.to_string())]),
+                None,
+            ),
+        };
+    let _ = created;
+    conn.draw(&[message, text.enter_hint.clone()]).await?;
+    let _ = conn.read_byte().await?;
+    Ok(())
+}
+
 /// 正文阅读：`more.c` 的分页语义（空格整屏减一行、`q` 返回）；`r` 回复。
 async fn read_article<S>(
     conn: &mut Conn<S>,
@@ -672,17 +939,7 @@ where
         Ok(body) => body,
         Err(_) => text.article_missing.clone(),
     };
-    let cols = conn.cols;
-    let mut lines = Vec::new();
-    for line in body.split('\n') {
-        let line = line.trim_end_matches('\r');
-        let wrapped = wrap_cells(line, cols);
-        if wrapped.is_empty() {
-            lines.push(String::new());
-        } else {
-            lines.extend(wrapped);
-        }
-    }
+    let lines = wrap_body(&body, conn.cols);
 
     let header = format!(
         "{}  {} ({})",
@@ -798,13 +1055,20 @@ where
         parent: reply.map(|(parent, _)| parent),
     });
     let (message, created) = match posted {
-        Ok(posted) => (
-            text.fill(
-                &text.post_ok,
-                &[("filetime", &posted.header.filetime.to_string())],
-            ),
-            Some(posted.header),
-        ),
+        Ok(posted) => {
+            // `post.c` 发完帖会给作者 `numposts++`；写不进去不算发帖失败（帖已经在盘上了），
+            // 只把原因留在 stderr。
+            if let Err(error) = ryst_board::post::bump_numposts(board.root(), &user.userid) {
+                eprintln!("ryst: 更新 numposts 失败：{error}");
+            }
+            (
+                text.fill(
+                    &text.post_ok,
+                    &[("filetime", &posted.header.filetime.to_string())],
+                ),
+                Some(posted.header),
+            )
+        }
         Err(error) => (
             text.fill(&text.post_failed, &[("error", &error.to_string())]),
             None,

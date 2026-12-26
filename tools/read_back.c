@@ -70,6 +70,32 @@ static void dump_articles(const char *home, const char *board)
 	fclose(fp);
 }
 
+/* 信箱：`@userid` 走这条分支，只打印 M| 行（`mail.c` 的信箱 .DIR 同样是 128 B 记录）。 */
+static void dump_mail(const char *home, const char *userid)
+{
+	char path[1024];
+	FILE *fp;
+	struct fileheader fh;
+
+	snprintf(path, sizeof(path), "%s/mail/%c/%s/.DIR", home,
+		 toupper((unsigned char) userid[0]), userid);
+	fp = fopen(path, "rb");
+	if (!fp) {
+		fprintf(stderr, "open %s failed\n", path);
+		return;
+	}
+	while (fread(&fh, sizeof(fh), 1, fp) == 1) {
+		if (!fh.filetime && !fh.owner[0] && !fh.title[0])
+			continue;
+		printf("M|%s|%d|", userid, fh.filetime);
+		print_field(fh.owner, sizeof(fh.owner));
+		printf("|");
+		print_field(fh.title, sizeof(fh.title));
+		printf("\n");
+	}
+	fclose(fp);
+}
+
 int main(int argc, char **argv)
 {
 	char path[1024];
@@ -78,8 +104,12 @@ int main(int argc, char **argv)
 	const char *only = (argc > 2) ? argv[2] : NULL;
 
 	if (argc < 2) {
-		fprintf(stderr, "usage: %s <bbshome> [board]\n", argv[0]);
+		fprintf(stderr, "usage: %s <bbshome> [board|@userid]\n", argv[0]);
 		return 2;
+	}
+	if (argc > 2 && argv[2][0] == '@') {
+		dump_mail(argv[1], argv[2] + 1);
+		return 0;
 	}
 
 	snprintf(path, sizeof(path), "%s/.BOARDS", argv[1]);

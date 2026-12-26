@@ -5,9 +5,12 @@
 
 use std::path::{Path, PathBuf};
 
+use ryst_board::post::bump_numposts;
 use ryst_board::{BoardCache, Post, Site, last_post};
 use ryst_records::article::{ArticleHeader, BoardDir, FILEHEADER_LEN};
 use ryst_records::board::{BoardHeader, BoardTable};
+use ryst_records::passwd::{PasswdFile, UserRec};
+use ryst_records::sizebyte::numbyte;
 
 fn tempdir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("ryst-post-{name}-{}", std::process::id()));
@@ -173,4 +176,65 @@ fn cache_reloads_on_boards_change_and_tracks_new_posts() {
     let meta = cache.find("Test").unwrap().unwrap();
     assert_eq!(meta.total, 1);
     assert_eq!(meta.lastpost, posted.header.filetime);
+}
+
+/// `sizebyte` 必须是 `numbyte(正文字节数)`，不是 0：写 0 会让 YTHT 列表把每篇帖
+/// 都显示成“空”。
+#[test]
+fn sizebyte_encodes_body_length() {
+    let root = fixture("sizebyte");
+    let site = Site::new(&root);
+    let board = site.board("Test").unwrap();
+    let posted = board
+        .post(&Post {
+            author: "yin",
+            nick: "应",
+            title: "长度",
+            body: "一二三\n",
+            site_name: "Ryst",
+            domain: "ryst.local",
+            parent: None,
+        })
+        .unwrap();
+    let file_len = std::fs::metadata(
+        site.root()
+            .join("boards/Test")
+            .join(posted.header.body_filename()),
+    )
+    .unwrap()
+    .len();
+    assert_eq!(
+        posted.header.sizebyte,
+        numbyte(u32::try_from(file_len).unwrap())
+    );
+    assert_ne!(posted.header.sizebyte, 0);
+}
+
+/// 发帖会给作者 `numposts++`（`post.c` 行为），且写回后 C 侧能读到。
+#[test]
+fn bump_numposts_updates_passwd_record() {
+    let root = fixture("numposts");
+    // 一条 168 B 的用户记录（LP64）。numposts 从 7 起。
+    let mut file =
+        PasswdFile::from_bytes(root.join(".PASSWDS").display().to_string(), vec![0u8; 168])
+            .unwrap();
+    let user = UserRec {
+        userid: ryst_records::StrField::new(b"yin"),
+        numposts: 7,
+        ..UserRec::default()
+    };
+    file.set(0, &user).unwrap();
+    file.save().unwrap();
+    let site = Site::new(&root);
+    let before = read_numposts(&site, "yin");
+    let after = bump_numposts(site.root(), "yin").unwrap();
+    assert_eq!(after, before + 1);
+    assert_eq!(read_numposts(&site, "yin"), after);
+}
+
+/// 读回 `.PASSWDS` 里的 `numposts`。
+fn read_numposts(site: &Site, userid: &str) -> u32 {
+    let file = PasswdFile::open(site.root().join(".PASSWDS")).unwrap();
+    let index = file.find(userid.as_bytes()).expect("用户存在");
+    file.get(index).unwrap().numposts
 }

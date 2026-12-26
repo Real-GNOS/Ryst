@@ -43,7 +43,7 @@ article-list-title = { $board }：{ $count } 篇
 article-list-empty = 這個看板沒有文章。
 article-missing = 正文檔案讀不出來。
 
-list-hint = Enter 下一頁，數字進入，p 發文，q 返回
+list-hint = Enter 下一頁，數字進入，p 發文，m 信箱，q 返回
 read-hint = 空白鍵下一頁，r 回覆，q 返回
 site-error = 站點資料讀不出來：{ $error }
 enter-hint = 按任意鍵繼續
@@ -53,3 +53,13 @@ post-ok = 已發表，filetime={ $filetime }。按任意鍵繼續
 post-failed = 發文失敗：{ $error }。按任意鍵繼續
 post-guest = 訪客不能發文。按任意鍵繼續
 reply-prefix = Re:
+
+mail-list-title = 信箱：{ $count } 封
+mail-list-empty = 信箱是空的。
+mail-list-hint = 數字讀信，s 寫信，q 返回
+mail-read-hint = 空格下一頁，q 返回
+mail-send-to = 收信人：
+mail-no-user = 沒有這個用戶：{ $user }
+mail-sent = 已寄給 { $user }，filetime={ $filetime }。
+mail-send-failed = 寄信失敗：{ $error }
+mail-guest = 訪客沒有信箱。按任意鍵繼續

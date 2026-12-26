@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/ryst-i18n", "crates/ryst-records", "crates/ryst-board", "crates/ryst-tui", "crates/ryst-telnet", "crates/ryst-server", "crates/ryst-cli"]
+members = ["crates/ryst-i18n", "crates/ryst-records", "crates/ryst-board", "crates/ryst-mail", "crates/ryst-tui", "crates/ryst-telnet", "crates/ryst-server", "crates/ryst-cli"]
 
 [workspace.package]
 version = "0.1.0"
