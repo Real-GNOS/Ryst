@@ -1,6 +1,10 @@
-# Ryst
+# Ryst — YTHT Research Project
 
 YTHT（一塌糊涂 BBS）的 Rust 重写。保留协议与磁盘格式，删掉重复劳动。
+
+项目定位一句话：**这不是把 2005 年的 BBS 搬进新语言，而是把 YTHT 当研究对象**——
+先把它的事实（记录布局、会话状态机、终端的 80×24 约束）测清楚、写成契约，再用现代
+crate 重装一遍。所以仓库里 `docs/records/` 的分量不比代码轻，`AGENTS.md` 优先于任何实现偏好。
 
 - 开发契约（**先读这个**）：[`AGENTS.md`](AGENTS.md)
 - 排期与行数预算：[`ROADMAP.md`](ROADMAP.md)
@@ -11,5 +15,33 @@ YTHT（一塌糊涂 BBS）的 Rust 重写。保留协议与磁盘格式，删掉
 cargo test --workspace
 cargo run -p ryst-cli -- --lang zh-TW
 ```
+
+## 跑起来（服务端）
+
+面向用户的二进制只有一个：`ryst`。没有 `ryst-server` 这个可执行文件，
+`ryst-server` 是库 crate，`ryst-cli` 负责产出 `ryst` 这个 bin。
+
+```sh
+cargo build --release -p ryst-cli      # 产物：target/release/ryst
+target/release/ryst serve              # 启动服务端
+```
+
+部署布局是公开契约（细节见 `AGENTS.md` §2.2）：
+
+| 路径 | 作用 | 缺失时 |
+|---|---|---|
+| `/etc/ryst/config` | 唯一配置文件（TOML） | 用内置默认值启动并 warn |
+| `/etc/ryst/banner` | 登录标语（UTF-8 纯文本，改完不重启即生效） | 回退到 i18n 文案 |
+
+配置文件示例：
+
+```toml
+# /etc/ryst/config
+bbshome = "/home/bbs"
+listen  = "0.0.0.0:23"
+lang    = "zh-CN"
+```
+
+状态：这两个路径与 `ryst serve` 属于 **M0.5 的目标**，当前仓库里还没有 `ryst-server`。
 
 许可证：GPL-3.0-or-later。YTHT 的源码头写明 “GNU General Public License … either version 1, or any later version”，因此可以整体升到 GPLv3；仓库里也有 Apache-2.0 的 `LICENSE` 文件，但与 54 个文件的 GPL 声明冲突，不能据此认为整包是 Apache-2.0。

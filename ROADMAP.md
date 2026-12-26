@@ -50,6 +50,16 @@ YTHT 最后一个上游提交是 2014 年前后的 2008-08-23 版快照，`lytsi
 
 验收：`cargo test --workspace` 绿；`cargo run -p ryst-cli -- --lang zh-TW` 三种语言文案正确输出。
 
+### M0.5 — 能启动的服务壳（P0，约 400 行）
+
+- [ ] `ryst-server`（lib，不产 bin）：`serve(config)` 装配 i18n + 监听器骨架，接受连接后只打印 banner 再断开
+- [ ] `ryst-cli` 产出的 bin 固定叫 **`ryst`**，入口子命令 `ryst serve`；无子命令时打印用法
+- [ ] 配置层：`/etc/ryst/config`（TOML，`serde`+`toml`，缺失用默认值 + warn）、`--config` 覆盖
+- [ ] banner：`/etc/ryst/banner` 按 mtime 热重读、按 cell 宽度折到 80 列、缺失回退 `ryst-banner`
+- [ ] 部署文档进 README（路径是公开契约，见 AGENTS.md §2.2）
+
+验收：`target/release/ryst serve` 空配置能起来并 `telnet localhost 23` 看到 banner；改 `/etc/ryst/banner` 不重启即生效。
+
 ### M1 — 只读登录（P1 + P2 前半，约 5,000 行）
 
 - [ ] `ryst-records`：`PASSWD`/`USEREC` 读写、`.DIR` 索引、`bcache` 缓存、站内锁
@@ -73,7 +83,7 @@ YTHT 最后一个上游提交是 2014 年前后的 2008-08-23 版快照，`lytsi
 - [ ] `ryst-admin`：版主/站务权限、投票、封禁（`killer.c`）、站内信公告、`station.c` 站务菜单
 - [ ] `ryst-ssh`：`russh` 接入，与 telnet 共用会话层
 - [ ] `ryst-http`：`axum` 只读 Web（版面列表、文章阅读）
-- [ ] 迁移工具 `ryst-migrate`：`site/bbsconfig` → TOML，旧密码哈希 → argon2 惰性升级
+- [ ] 迁移工具 `ryst-migrate`：`site/bbsconfig` → `/etc/ryst/config`，旧密码哈希 → argon2 惰性升级
 
 验收：SSH 与 telnet 同屏一致；Web 端能读同一篇文章；旧账号首次登录后密码自动升级且不影响旧客户端。
 
@@ -100,7 +110,9 @@ YTHT 最后一个上游提交是 2014 年前后的 2008-08-23 版快照，`lytsi
 | `ryst-tui` 之上的适配 | — | — | — |
 | `ryst-ssh` | `smth_sshbbsd/`(13,640) | 700 | `russh` |
 | `ryst-http` | `atthttpd/`(1,010) + CGI | 800 | `axum` `askama` |
-| `ryst-cli` / `ryst-migrate` | `local_utl/` 按需 | 800 | `clap` `serde` `toml` |
+| `ryst-server` | `main.c` 的进程装配部分 + 配置/监听 | 800 | `tokio` `serde` `toml` `tracing` |
+| `ryst-cli`（bin=`ryst`） | `local_utl/` 按需 | 400 | `clap` |
+| `ryst-migrate`（bin 同名） | `local_utl/` 迁移类 | 400 | `clap` `serde` `toml` |
 | `ryst-i18n` | — | 300 | `fluent-bundle` `unic-langid` |
 | 合计 | | **26,000–30,000** | |
 
@@ -151,9 +163,10 @@ YTHT 最后一个上游提交是 2014 年前后的 2008-08-23 版快照，`lytsi
 | 里程碑 | 内容 | 周 |
 |---|---|---:|
 | M0 | 骨架、i18n、文档 | 0.5 |
+| M0.5 | 服务壳 + `ryst serve` + 配置/banner | 0.5 |
 | M1 | 记录层 + 屏幕 + telnet 只读 | 3 |
 | M2 | 发帖 + 通信 | 5 |
 | M3 | 站务 + SSH + Web | 3 |
 | M4 | 压测与上线 | 1 |
 
-合计约 12–13 周。M1 完成前不要并行开 M2——记录层改一次，上面全部重写一遍。
+合计约 12.5–13.5 周。M1 完成前不要并行开 M2——记录层改一次，上面全部重写一遍。

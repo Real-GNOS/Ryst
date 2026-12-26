@@ -28,6 +28,33 @@ CI（`.github/workflows/ci.yml`）只跑这四条。任何一条红，不允许�
 
 `RUST_LOG=debug cargo run -p ryst-cli -- --lang zh-TW` 用于手工验界面文案。
 
+### 2.1 二进制与服务端入口（定死，不要另开）
+
+- 面向用户的二进制只有两个：**`ryst`**（服务端本体）与 **`ryst-migrate`**（迁移工具）。
+- `crates/ryst-cli` 只产这一个 bin，名叫 `ryst`；它不实现业务，只做参数解析与分发：
+  `ryst serve` → `ryst_server::serve(config)`，`ryst --lang` / `--locales` 之类的自检子命令保持可用。
+- `crates/ryst-server` 是 **lib crate，不产 bin**：负责装配配置、i18n、监听器与会话循环。
+- 依赖方向（单向，反向一律用 trait 下沉）：
+  `ryst-records` ← `ryst-board` ← `ryst-tui` ← `ryst-telnet`/`ryst-ssh` ← `ryst-server` ← `ryst-cli`。
+  `ryst-server` 可以依赖任何下层 crate，下层 crate **绝不**依赖 `ryst-server`。
+- 启动命令固定为 `ryst serve`；不要出现 `ryst-server` 这个可执行文件名，也不要让 `ryst` 不带子命令就起服务。
+
+### 2.2 部署布局（固定路径，不提供“可配置到任意位置”的旋钮）
+
+| 路径 | 内容 | 缺失时 |
+|---|---|---|
+| `/etc/ryst/config` | 唯一配置文件，TOML（`serde` + `toml`） | 用内置默认值启动，并 `tracing::warn!` 一条，不退出 |
+| `/etc/ryst/banner` | 登录标语，纯文本 UTF-8，纯展示 | 回退到 Fluent 消息 `ryst-banner`（该 key 在 M0.5 补进三语 ftl） |
+| `bbshome`（站点数据） | YTHT 目录树，**只读格式契约** | 必须存在，缺失即启动失败 |
+
+规则：
+
+- 配置优先级：命令行参数 > `/etc/ryst/config` > 内置默认。任何配置项都要有默认值，让空配置能起来。
+- `/etc/ryst/banner` 每次登录时按 `mtime` 检查重读，改完不需要重启；内容按 **cell 宽度**折行（80 列），不截断、不做 GBK 转换（文件就是 UTF-8）。
+- banner 文案**不许**写进代码或 `locales/*.ftl` 作为唯一来源；ftl 里的 `ryst-banner` 只是兜底。
+- 配置里不存站点数据路径以外的敏感项；口令、密钥不进 `/etc/ryst/config`（后续用 root-only 的独立文件）。
+- 本节路径是一份公开契约：写进 README，改路径等于破坏用户部署，必须走大版本。
+
 ---
 
 ## 3. 依赖政策：不许造轮子
@@ -105,7 +132,7 @@ board.read.denied-prefix = 你没有阅读
 - `edition = "2024"`，`rustfmt` 默认配置，不做个人风格化。
 - `#![deny(unsafe_code)]`：需要 `unsafe` 的（如 `mmap` 读大索引）单独建 `*-sys` crate，逐处写 `// SAFETY:` 说明。
 - 库 crate 错误用 `thiserror` 定义 `enum`，禁止 `Box<dyn Error>` 穿越 crate 边界；服务端路径禁止 `unwrap()`/`expect()`，测试里允许。
-- 一个 crate 一个职责，crate 之间只能单向依赖：`ryst-records` ← `ryst-board` ← `ryst-tui` ← `ryst-telnet`/`ryst-ssh`。反向依赖用 trait 定义在更底层的 crate。
+- 一个 crate 一个职责，crate 之间只能单向依赖：`ryst-records` ← `ryst-board` ← `ryst-tui` ← `ryst-telnet`/`ryst-ssh` ← `ryst-server` ← `ryst-cli`（见 §2.1）。反向依赖用 trait 定义在更底层的 crate。
 - 公开 API 必须有文档注释，包含一条能跑的例子（`cargo test --doc` 覆盖）。
 - 不写"以后可能用到"的抽象。YAGNI 优先于 DRY。
 
