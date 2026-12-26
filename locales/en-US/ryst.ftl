@@ -45,7 +45,7 @@ article-list-title = { $board }: { $count } posts
 article-list-empty = This board has no posts.
 article-missing = The post body cannot be read.
 
-list-hint = Enter = next page, number = open, p = post, m = mail, x = chat, M = message, N = read, q = back
+list-hint = Enter = next page, number = open, p = post, m = mail, x = chat, t = talk, M = message, N = read, q = back
 read-hint = Space = next page, r = reply, d = delete, E = edit, q = back
 
 # Delete / edit (author only; moderator delete lands with the M3 permission layer)
@@ -120,3 +120,19 @@ msg-user-missing = No such account: { $user }
 msg-none = No unread messages.
 msg-header = Message from { $user } ({ $time }):
 msg-unread = { $count } unread message(s) (N to read)
+
+talk-ask = Talk to: 
+talk-calling = Calling { $user }… (Ctrl-D to cancel)
+talk-accepted = { $user } accepted
+talk-refused = { $user } says: { $reason }
+talk-busy = That user is already talking
+talk-offline = That user is not online
+talk-myself = You cannot talk to yourself
+talk-mid = { $a } and { $b } are talking
+talk-hangup = The other side has left
+talk-page = ** { $user } is paging you
+talk-accept-ask = Talk with { $user }? (y accept, n refuse)
+talk-hint = Type and press Enter, Ctrl-D to end
+talk-guest = Guests cannot talk
+talk-refuse-reason = Busy right now
+talk-ended = Conversation ended

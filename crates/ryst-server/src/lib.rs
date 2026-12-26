@@ -283,8 +283,9 @@ async fn handle(
     text: SessionText,
     info: SiteInfo,
     hub: std::sync::Arc<tokio::sync::Mutex<ryst_chat::Hub>>,
+    talks: std::sync::Arc<tokio::sync::Mutex<ryst_chat::talk::Talks>>,
 ) {
-    let _ = session::run_session(stream, site, text, banner, info, hub).await;
+    let _ = session::run_session(stream, site, text, banner, info, hub, talks).await;
 }
 
 /// 加载 i18n 并把每连接文案一次渲染好。
@@ -315,6 +316,8 @@ pub async fn serve_on(listener: TcpListener, config: Config) -> Result<(), Serve
     let site = Site::new(config.bbshome.clone());
     // 聊天室是**全站一个**：所有连接共享同一份房间状态（原版是同机一个 `bbschatd`）。
     let hub = std::sync::Arc::new(tokio::sync::Mutex::new(ryst_chat::Hub::new()));
+    // 在线表 + 对聊配对也是全站一份（原版靠 `utmp` 和信号，这里靠这张表）。
+    let talks = std::sync::Arc::new(tokio::sync::Mutex::new(ryst_chat::talk::Talks::new()));
     let info = SiteInfo {
         name: config.site_name.clone(),
         domain: config.domain.clone(),
@@ -327,7 +330,8 @@ pub async fn serve_on(listener: TcpListener, config: Config) -> Result<(), Serve
         let site = site.clone();
         let info = info.clone();
         let hub = std::sync::Arc::clone(&hub);
-        tokio::spawn(async move { handle(stream, banner, site, text, info, hub).await });
+        let talks = std::sync::Arc::clone(&talks);
+        tokio::spawn(async move { handle(stream, banner, site, text, info, hub, talks).await });
     }
 }
 

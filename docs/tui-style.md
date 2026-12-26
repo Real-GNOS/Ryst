@@ -142,7 +142,34 @@ YTHT 表头尾部还有“当前信箱容量 k, 已用空间 k”，Ryst 未接�
 6. **无录音（`/set`）、无别名（`/alias`）、无 `/s` 传话**：`recflag`、`chat_aliases`、
    `sendmsg` 分别依赖文件录音、别名表与 utmp 广播，M2 不做。
 
-## 7. 正文编辑器（`src/edit.c` 的 `editor()`）
+## 7. 对聊（`src/talk.c` 的 `ttt_talk()` / `talkreply()` / `do_talk()`）
+
+80×24 下 `mid = (rows - 1) / 2 = 11`：
+
+| 行 | 内容 | 出处 |
+| --- | --- | --- |
+| 0…10 | 自己打的字（11 行），写满回卷到第 0 行 | `mywin.sline = 0`、`eline = i-1` |
+| 11 | 分隔带：79 个 `=`，中间摆 `<我> 和 <对方> 正在畅谈中` | `printdash(mid_line)` |
+| 12…22 | 对方说的话（11 行），写满回卷到第 12 行 | `itswin.sline = i+1`、`eline = t_lines-2` |
+| 23 | `输入后回车，Ctrl-D 结束` | Ryst 新增（原版这行是空的） |
+
+中线文本走 Fluent `talk-mid`，`{a}` / `{b}` 各是 `userid (昵称)`。`printdash()` 的
+摆位按 **cell** 算：`start = cols/2 - width/2`，前后各留一个空格。
+
+**与 YTHT 的差异**：
+
+1. **不走临时 TCP + `SIGUSR1`**：原版呼叫方 `bind` 随机端口、`kill(pid, SIGUSR1)` 捅醒
+   对方，被呼叫人连回端口写一个字节答复。单进程里没有别的 pid 可捅，改成共享在线表
+   （`ryst_chat::talk::Talks`）+ 事件队列，会话每 200ms 轮询；可观察行为一致
+   （对方屏幕上出现“正在呼叫你”，答应后进半屏对聊）。
+2. **逐字符镜像退化成按行投递**：原版把每个键都过 socket 镜像到对方窗口；这里整行送到。
+3. **八条 `refuse[]` 理由表不做**：只留一条默认理由（`talk-refuse-reason`），按 `n` 即拒。
+4. **不重呼**：原版每 20 秒 `bell()` 再叫一次；这里等 `PAGE_TIMEOUT`（60 秒）没应答就按
+   “对方不在线”收场。
+5. **不做 `talklog`**：原版把对话记进 `~/talklog` 并问“是否寄回聊天纪录”，M2 不做。
+6. **好友/拒绝名单（`friends`/`rejects`、`canpage()`）不在本节**：见 ROADMAP 的 M2 余项。
+
+## 8. 正文编辑器（`src/edit.c` 的 `editor()`）
 
 原版是全屏编辑器：`t_lines - 1` 行正文 + 1 行 `editMsgLine()` 状态行，没有标题栏。
 80×24 下逐行：
@@ -198,7 +225,7 @@ YTHT 表头尾部还有“当前信箱容量 k, 已用空间 k”，Ryst 未接�
    由 `ryst_board`/`ryst-mail` 写，编辑器只碰正文。原版是编辑器退出后 `write_file()`
    调 `write_header()` 补上，效果相同。
 
-## 8. 与 YTHT 的有意差异（不是 bug，别“修”）
+## 9. 与 YTHT 的有意差异（不是 bug，别“修”）
 
 1. **无 SGR 颜色**：YTHT 用 `\033[1;44m` 一类底色高亮表头与未读，Ryst 只有列宽与字符一致。
    上色属于后续统一调色板，单独一次版式变更。
@@ -210,7 +237,7 @@ YTHT 表头尾部还有“当前信箱容量 k, 已用空间 k”，Ryst 未接�
    列宽照留。
 5. **日期按本地时区**：`time` crate 的 `UtcOffset::current_local_offset()`，取不到时退 UTC。
 
-## 9. 黄金快照
+## 10. 黄金快照
 
 `crates/ryst-server/tests/golden/`：
 

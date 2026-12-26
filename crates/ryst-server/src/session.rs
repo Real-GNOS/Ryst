@@ -28,7 +28,7 @@ use ryst_i18n::I18n;
 use ryst_records::crypt::{PasswordCheck, check_password};
 use ryst_records::passwd::PasswdFile;
 use ryst_telnet::{Event, TelnetCodec};
-use ryst_tui::{PagerKey, fit_cells, wrap_cells, ytht};
+use ryst_tui::{PagerKey, cell_width, fit_cells, wrap_cells, ytht};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::Banner;
@@ -166,6 +166,36 @@ pub struct SessionText {
     pub msg_header: String,
     /// 未读讯息计数，`{count}`。
     pub msg_unread: String,
+    /// 对聊：问对方代号。
+    pub talk_ask: String,
+    /// 对聊：呼叫中，`{user}`。
+    pub talk_calling: String,
+    /// 对聊：对方答应，`{user}`。
+    pub talk_accepted: String,
+    /// 对聊：对方拒绝，`{user}` / `{reason}`。
+    pub talk_refused: String,
+    /// 对聊：对方正忙。
+    pub talk_busy: String,
+    /// 对聊：对方不在线。
+    pub talk_offline: String,
+    /// 对聊：不能跟自己聊。
+    pub talk_myself: String,
+    /// 对聊中线，`{a}` / `{b}`。
+    pub talk_mid: String,
+    /// 对聊：对方已离开。
+    pub talk_hangup: String,
+    /// 列表页的呼叫提示，`{user}`。
+    pub talk_page: String,
+    /// 应答提问，`{user}`。
+    pub talk_accept_ask: String,
+    /// 对聊输入提示。
+    pub talk_hint: String,
+    /// 游客不能对聊。
+    pub talk_guest: String,
+    /// 拒绝时给出的默认理由。
+    pub talk_refuse_reason: String,
+    /// 对聊结束。
+    pub talk_ended: String,
     /// 发帖成功模板，`{filetime}`。
     pub post_ok: String,
     /// 发帖失败模板，`{error}`。
@@ -296,6 +326,24 @@ impl SessionText {
                 Some(&args(&[("user", "{user}"), ("time", "{time}")])),
             ),
             msg_unread: i18n.text("msg-unread", Some(&placeholder("count"))),
+            talk_ask: i18n.text("talk-ask", None),
+            talk_calling: i18n.text("talk-calling", Some(&placeholder("user"))),
+            talk_accepted: i18n.text("talk-accepted", Some(&placeholder("user"))),
+            talk_refused: i18n.text(
+                "talk-refused",
+                Some(&args(&[("user", "{user}"), ("reason", "{reason}")])),
+            ),
+            talk_busy: i18n.text("talk-busy", None),
+            talk_offline: i18n.text("talk-offline", None),
+            talk_myself: i18n.text("talk-myself", None),
+            talk_mid: i18n.text("talk-mid", Some(&args(&[("a", "{a}"), ("b", "{b}")]))),
+            talk_hangup: i18n.text("talk-hangup", None),
+            talk_page: i18n.text("talk-page", Some(&placeholder("user"))),
+            talk_accept_ask: i18n.text("talk-accept-ask", Some(&placeholder("user"))),
+            talk_hint: i18n.text("talk-hint", None),
+            talk_guest: i18n.text("talk-guest", None),
+            talk_refuse_reason: i18n.text("talk-refuse-reason", None),
+            talk_ended: i18n.text("talk-ended", None),
             post_ok: i18n.text("post-ok", Some(&placeholder("filetime"))),
             post_failed: i18n.text("post-failed", Some(&placeholder("error"))),
             post_guest: i18n.text("post-guest", None),
@@ -351,6 +399,9 @@ fn placeholder(name: &'static str) -> fluent_bundle::FluentArgs<'static> {
         "new" => "{new}",
         "text" => "{text}",
         "time" => "{time}",
+        "reason" => "{reason}",
+        "a" => "{a}",
+        "b" => "{b}",
         _ => "{value}",
     };
     args(&[(name, literal)])
@@ -540,6 +591,7 @@ pub async fn run_session<S>(
     mut banner: Banner,
     info: SiteInfo,
     hub: std::sync::Arc<tokio::sync::Mutex<ryst_chat::Hub>>,
+    talks: std::sync::Arc<tokio::sync::Mutex<ryst_chat::talk::Talks>>,
 ) -> io::Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -570,7 +622,17 @@ where
         user.userid.clone()
     };
 
-    board_loop(&mut conn, &site, &text, &user, &info, &hub).await?;
+    // 在线表就是“谁能被呼叫”：对聊靠它判断对方在不在，下线时解除配对。
+    if !user.guest {
+        let nick = if user.nick.is_empty() {
+            user.userid.clone()
+        } else {
+            user.nick.clone()
+        };
+        talks.lock().await.enter(&user.userid, &nick);
+    }
+    board_loop(&mut conn, &site, &text, &user, &info, &hub, &talks).await?;
+    talks.lock().await.leave(&user.userid);
 
     let bye = text.fill(&text.goodbye, &[("user", &display)]);
     conn.draw(&[bye]).await?;
@@ -680,6 +742,7 @@ async fn board_loop<S>(
     user: &SessionUser,
     info: &SiteInfo,
     hub: &std::sync::Arc<tokio::sync::Mutex<ryst_chat::Hub>>,
+    talks: &std::sync::Arc<tokio::sync::Mutex<ryst_chat::talk::Talks>>,
 ) -> io::Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -761,8 +824,13 @@ where
         lines.push(text.list_hint.clone());
         conn.draw(&lines).await?;
 
-        let Some(line) = conn.read_command().await? else {
-            return Ok(());
+        let line = match read_command_paged(conn, talks, &user.userid).await? {
+            ListInput::Eof => return Ok(()),
+            ListInput::Line(line) => line,
+            ListInput::Page(page) => {
+                answer_page(conn, text, user, talks, &page).await?;
+                continue;
+            }
         };
         let input = trim(&line);
         let entry = String::from_utf8_lossy(&input).into_owned();
@@ -789,6 +857,10 @@ where
         }
         if entry.eq_ignore_ascii_case("x") {
             chat_loop(conn, hub, text, user).await?;
+            continue;
+        }
+        if entry.eq_ignore_ascii_case("t") {
+            start_talk(conn, site, text, user, talks).await?;
             continue;
         }
         let Ok(choice) = entry.parse::<usize>() else {
@@ -2382,4 +2454,332 @@ fn page_rows(rows: usize) -> usize {
 #[must_use]
 pub fn visible_rows(rows: usize) -> usize {
     page_rows(rows)
+}
+
+// ---------------- 对聊（`src/talk.c` `ttt_talk()` / `talkreply()` / `do_talk()`） ----------------
+
+/// 版面列表的读输入结果：一行命令、对端关闭、或者有人正在呼叫我。
+enum ListInput {
+    Line(Vec<u8>),
+    Eof,
+    Page(ryst_chat::talk::Page),
+}
+
+/// 跟 [`Conn::read_command`] 一样的手感，但每 200ms 抬头看一眼有没有人呼叫我。
+///
+/// 原版是靠信号把 `igetkey()` 捅醒（`kill(pid, SIGUSR1)`）；单进程里没有信号可捅，
+/// 就退化成轮询。只有**空闲**时才检查，正在敲命令时不会被打断。
+async fn read_command_paged<S>(
+    conn: &mut Conn<S>,
+    talks: &std::sync::Arc<tokio::sync::Mutex<ryst_chat::talk::Talks>>,
+    userid: &str,
+) -> io::Result<ListInput>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let mut line = Vec::new();
+    loop {
+        match tokio::time::timeout(Duration::from_millis(200), conn.read_byte()).await {
+            Ok(Ok(Some(byte))) => match byte {
+                b'q' | b'Q' if line.is_empty() => return Ok(ListInput::Line(vec![b'q'])),
+                b'p' | b'P' if line.is_empty() => return Ok(ListInput::Line(vec![b'p'])),
+                b'\r' | b'\n' => {
+                    conn.eat_line_tail();
+                    conn.write_str("\r\n").await?;
+                    return Ok(ListInput::Line(line));
+                }
+                0x7f | 0x08 => {
+                    if line.pop().is_some() {
+                        conn.write_str("\x08 \x08").await?;
+                    }
+                }
+                other => {
+                    line.push(other);
+                    conn.stream.write_all(&[other]).await?;
+                    conn.stream.flush().await?;
+                }
+            },
+            Ok(Ok(None)) => return Ok(ListInput::Eof),
+            Ok(Err(error)) => return Err(error),
+            Err(_) => {
+                if let Some(page) = talks.lock().await.pending(userid).cloned() {
+                    return Ok(ListInput::Page(page));
+                }
+            }
+        }
+    }
+}
+
+/// `printdash()`：79 个 `=`，把一行提示居中摆进去，两侧各留一个空格。
+///
+/// 原版按**字节**算（GBK 中文 2 字节），这里按 **cell** 算（中文 2 列），
+/// 80 列下字节和列对中文是一致的。
+fn dash_line(mesg: &str, cols: usize) -> String {
+    let width = cols.max(2) - 1;
+    let text_width = cell_width(mesg);
+    if text_width + 2 > width {
+        return "=".repeat(width);
+    }
+    let start = cols / 2 - text_width / 2;
+    let lead = start.saturating_sub(1);
+    let tail = width.saturating_sub(lead + 1 + text_width + 1);
+    format!("{} {} {}", "=".repeat(lead), mesg, "=".repeat(tail))
+}
+
+/// 只重画一行（对聊里用：整屏重绘会把对方刚说的话闪掉）。
+async fn put_row<S>(conn: &mut Conn<S>, row: usize, text: &str) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let fitted = fit_cells(text, conn.cols);
+    conn.write_str(&format!("\x1b[{};1H\x1b[K{}", row + 1, fitted))
+        .await
+}
+
+/// 呼叫一个人（`ttt_talk()`）：问代号 → 查在线 → 等应答。
+async fn start_talk<S>(
+    conn: &mut Conn<S>,
+    site: &Site,
+    text: &SessionText,
+    user: &SessionUser,
+    talks: &std::sync::Arc<tokio::sync::Mutex<ryst_chat::talk::Talks>>,
+) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    if user.guest {
+        conn.draw(std::slice::from_ref(&text.talk_guest)).await?;
+        let _ = conn.read_byte().await?;
+        return Ok(());
+    }
+    conn.draw(std::slice::from_ref(&text.talk_ask)).await?;
+    let Some(input) = conn.read_line(true).await? else {
+        return Ok(());
+    };
+    let to = String::from_utf8_lossy(&trim(&input)).into_owned();
+    if to.is_empty() {
+        return Ok(());
+    }
+    // 帐号得真实存在（原版 `getuser()`）。
+    let exists = PasswdFile::open(site.root().join(".PASSWDS"))
+        .ok()
+        .and_then(|file| find_user(&file, to.as_bytes()).map(|_| ()))
+        .is_some();
+    if !exists {
+        conn.draw(std::slice::from_ref(&text.talk_offline)).await?;
+        let _ = conn.read_byte().await?;
+        return Ok(());
+    }
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let refused = talks.lock().await.ask(&user.userid, &to, now).err();
+    if let Some(error) = refused {
+        let message = match error {
+            ryst_chat::talk::AskError::Myself => text.talk_myself.clone(),
+            ryst_chat::talk::AskError::Busy => text.talk_busy.clone(),
+            ryst_chat::talk::AskError::Offline => text.talk_offline.clone(),
+        };
+        conn.draw(&[message]).await?;
+        let _ = conn.read_byte().await?;
+        return Ok(());
+    }
+    let calling = text.fill(&text.talk_calling, &[("user", &to)]);
+    conn.draw(std::slice::from_ref(&calling)).await?;
+    let deadline = now + ryst_chat::talk::PAGE_TIMEOUT;
+    loop {
+        match tokio::time::timeout(Duration::from_millis(200), conn.read_byte()).await {
+            Ok(Ok(Some(0x04 | 0x03))) => {
+                talks.lock().await.cancel(&user.userid, &to);
+                return Ok(());
+            }
+            Ok(Ok(Some(_))) => {}
+            Ok(Ok(None)) => {
+                talks.lock().await.cancel(&user.userid, &to);
+                return Ok(());
+            }
+            Ok(Err(error)) => {
+                talks.lock().await.cancel(&user.userid, &to);
+                return Err(error);
+            }
+            Err(_) => {}
+        }
+        let events = talks.lock().await.take(&user.userid);
+        for event in events {
+            match event {
+                ryst_chat::talk::TalkEvent::Accepted { from, from_nick } => {
+                    return talk_loop(conn, text, user, talks, &from, &from_nick).await;
+                }
+                ryst_chat::talk::TalkEvent::Refused {
+                    from,
+                    from_nick,
+                    reason,
+                } => {
+                    let who = format!("{from} ({from_nick})");
+                    let message =
+                        text.fill(&text.talk_refused, &[("user", &who), ("reason", &reason)]);
+                    conn.draw(&[message]).await?;
+                    let _ = conn.read_byte().await?;
+                    return Ok(());
+                }
+                _ => {}
+            }
+        }
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        if now >= deadline {
+            talks.lock().await.cancel(&user.userid, &to);
+            conn.draw(std::slice::from_ref(&text.talk_offline)).await?;
+            let _ = conn.read_byte().await?;
+            return Ok(());
+        }
+    }
+}
+
+/// 有人在呼叫我（`talkreply()`）：一行“正在呼叫你” + 一句“想聊吗”。回车=答应。
+async fn answer_page<S>(
+    conn: &mut Conn<S>,
+    text: &SessionText,
+    user: &SessionUser,
+    talks: &std::sync::Arc<tokio::sync::Mutex<ryst_chat::talk::Talks>>,
+    page: &ryst_chat::talk::Page,
+) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let who = format!("{} ({})", page.from, page.from_nick);
+    let notice = text.fill(&text.talk_page, &[("user", &page.from)]);
+    let ask = text.fill(&text.talk_accept_ask, &[("user", &who)]);
+    conn.draw(&[notice, ask]).await?;
+    let Some(input) = conn.read_line(true).await? else {
+        return Ok(());
+    };
+    // 原版 `[Y]` 是默认值：回车就答应，只有明确 n 才是拒绝。
+    let accept = !matches!(trim(&input).first(), Some(b'n' | b'N'));
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let answered = talks
+        .lock()
+        .await
+        .answer(&user.userid, accept, &text.talk_refuse_reason, now);
+    match answered {
+        Some(_) if accept => {
+            let nick = talks
+                .lock()
+                .await
+                .nick(&page.from)
+                .map(str::to_owned)
+                .unwrap_or_default();
+            talk_loop(conn, text, user, talks, &page.from, &nick).await
+        }
+        Some(_) => {
+            conn.draw(std::slice::from_ref(&text.talk_ended)).await?;
+            let _ = conn.read_byte().await?;
+            Ok(())
+        }
+        None => {
+            conn.draw(std::slice::from_ref(&text.talk_hangup)).await?;
+            let _ = conn.read_byte().await?;
+            Ok(())
+        }
+    }
+}
+
+/// 半屏对聊（`do_talk()`）：上半屏自己打的字，中间一条 `=` 分隔带，
+/// 下半屏对方说的话，最后一行是提示。Ctrl-D / Ctrl-C 结束。
+async fn talk_loop<S>(
+    conn: &mut Conn<S>,
+    text: &SessionText,
+    user: &SessionUser,
+    talks: &std::sync::Arc<tokio::sync::Mutex<ryst_chat::talk::Talks>>,
+    partner: &str,
+    partner_nick: &str,
+) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let rows = conn.rows.max(6);
+    let mid = (rows - 1) / 2;
+    let my_last = mid.saturating_sub(1);
+    let its_first = mid + 1;
+    let its_last = rows.saturating_sub(2).max(its_first);
+    let me = if user.nick.is_empty() {
+        user.userid.clone()
+    } else {
+        format!("{} ({})", user.userid, user.nick)
+    };
+    let them = if partner_nick.is_empty() {
+        partner.to_owned()
+    } else {
+        format!("{partner} ({partner_nick})")
+    };
+    let middle = dash_line(
+        &text.fill(&text.talk_mid, &[("a", &me), ("b", &them)]),
+        conn.cols,
+    );
+    let mut frame = vec![String::new(); rows];
+    frame[mid] = middle;
+    frame[rows - 1] = text.talk_hint.clone();
+    conn.draw(&frame).await?;
+
+    let mut mine = String::new();
+    let mut my_row = 0usize;
+    let mut its_row = its_first;
+    let mut ended = false;
+    loop {
+        match tokio::time::timeout(Duration::from_millis(200), conn.read_byte()).await {
+            Ok(Ok(Some(byte))) => match byte {
+                0x04 | 0x03 => break,
+                b'\r' | b'\n' => {
+                    conn.eat_line_tail();
+                    if !mine.is_empty() {
+                        talks.lock().await.say(&user.userid, &mine);
+                    }
+                    mine.clear();
+                    my_row = if my_row >= my_last { 0 } else { my_row + 1 };
+                    put_row(conn, my_row, "").await?;
+                }
+                0x7f | 0x08 => {
+                    mine.pop();
+                    put_row(conn, my_row, &mine).await?;
+                }
+                0x1b => {
+                    let _ = read_escape(conn).await?;
+                }
+                other => {
+                    if let Input::Key(ryst_edit::Key::Char(ch)) = read_char(conn, other).await?
+                        && cell_width(&mine) + ryst_tui::cell_width(&ch.to_string()) <= conn.cols
+                    {
+                        mine.push(ch);
+                        put_row(conn, my_row, &mine).await?;
+                    }
+                }
+            },
+            Ok(Ok(None)) => break,
+            Ok(Err(error)) => {
+                talks.lock().await.hangup(&user.userid);
+                return Err(error);
+            }
+            Err(_) => {}
+        }
+
+        let events = talks.lock().await.take(&user.userid);
+        for event in events {
+            match event {
+                ryst_chat::talk::TalkEvent::Line(line) => {
+                    put_row(conn, its_row, &line).await?;
+                    its_row = if its_row >= its_last {
+                        its_first
+                    } else {
+                        its_row + 1
+                    };
+                }
+                ryst_chat::talk::TalkEvent::Hangup => ended = true,
+                _ => {}
+            }
+        }
+        if ended {
+            put_row(conn, rows - 1, &text.talk_hangup).await?;
+            let _ = conn.read_byte().await?;
+            break;
+        }
+    }
+    talks.lock().await.hangup(&user.userid);
+    Ok(())
 }

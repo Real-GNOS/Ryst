@@ -98,8 +98,15 @@ YTHT 最后一个上游提交是 2014 年前后的 2008-08-23 版快照，`lytsi
 - [x] `ryst-chat`：多人聊天室（`chat.c` 的房间/代号/话题/行内命令；进程内 `Hub` 代替 `bbschatd`）
   - 四个房间（国际会议厅/咖啡红茶馆/版主会议室/管理者会议室）、代号 8 cell、`/b` `/c` `/n` `/r` `/t` `/d` `/h`
   - 会话键位：版面列表 `x` 进聊天室；屏幕骨架（顶栏/分隔线/20 行消息区/输入行）冻结在 `docs/tui-style.md` §6
-- [ ] `ryst-chat`：两人对聊（`talk.c` 的 page 请求）、传话（`sendmsg.c`）、好友（`friendtest.c`）
+- [x] `ryst-chat`：两人对聊（`talk.c` 的 `ttt_talk()` / `talkreply()` / `do_talk()`）
+  - `ryst_chat::talk::Talks`：全站在线表 + 呼叫表 + 配对表；`ask`/`answer`/`cancel`/`say`/`take`/`hangup`
+  - 原版靠 `kill(pid, SIGUSR1)` 捅醒对方，这里靠共享表 + 会话 200ms 轮询（`read_command_paged`）
+  - 半屏版式：0…10 自己 / 11 `printdash` 分隔带 / 12…22 对方 / 23 提示，冻结在 `docs/tui-style.md` §7
+  - 会话键位：版面列表 `t` 呼叫；被呼叫人一行“正在呼叫你”+“想聊吗（回车答应 / n 拒绝）”
+- [ ] `ryst-chat`：站内讯息跨界面即时提示（原版 `servicepage()` 的 `【MSG】` 灯）、
+  好友 / 拒绝名单（`talk.c` 的 `t_friend`/`t_reject`、`friends`/`rejects`、`canpage()`、上线提示）
 - [x] **TUI 版式对齐 YTHT 并锁定**：`docs/tui-style.md` 冻结列位置与标记字符，`ryst-tui::ytht` 实现，`style_is_locked` 用真服务整屏帧对 `tests/golden/*.txt` 逐字节比对（改版式不改规格 → 回滚）
+- [x] **TUI 版式对齐 YTHT 并锁定**（续）：对聊两帧加入 `style_is_locked`（`talk.txt`/`talk_ask.txt`）
 - [x] `ryst-edit`：整屏正文编辑器（`edit.c` 的 `editor()` 语义）
   - 软折行（`br = 0` 存盘不加 `\n`）、按 cell 宽度折行、Tab 补 8 的倍数
   - 键位：回车拆行、方向键 / `Ctrl-B F P N`、PgUp/PgDn、Home/End（`Ctrl-A E`）、

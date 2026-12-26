@@ -44,7 +44,7 @@ article-list-title = { $board }：{ $count } 篇
 article-list-empty = 这个版面没有文章。
 article-missing = 正文文件读不出来。
 
-list-hint = 回车下一页，数字进入，p 发帖，m 信箱，x 聊天室，M 讯息，N 阅读，q 返回
+list-hint = 回车下一页，数字进入，p 发帖，m 信箱，x 聊天室，t 对聊，M 讯息，N 阅读，q 返回
 read-hint = 空格下一页，r 回复，d 删除，E 修改，q 返回
 
 # 删帖/改帖（只有作者本人；版主删帖走 M3 的权限层）
@@ -119,3 +119,19 @@ msg-user-missing = 没有这个帐号：{ $user }
 msg-none = 没有未读讯息。
 msg-header = { $user } 给你的讯息（{ $time }）：
 msg-unread = 有 { $count } 条未读讯息（N 阅读）
+
+talk-ask = 跟谁聊天：
+talk-calling = 呼叫 { $user } 中…（Ctrl-D 结束）
+talk-accepted = { $user } 答应了
+talk-refused = { $user } 说：{ $reason }
+talk-busy = 对方已经在对聊里
+talk-offline = 对方不在线
+talk-myself = 不能跟自已聊天
+talk-mid = { $a } 和 { $b } 正在畅谈中
+talk-hangup = 对方已离开
+talk-page = ** { $user } 正在呼叫你
+talk-accept-ask = 想跟 { $user } 聊聊天吗？（y 答应，n 拒绝）
+talk-hint = 输入后回车，Ctrl-D 结束
+talk-guest = 游客不能跟人聊天
+talk-refuse-reason = 现在没空
+talk-ended = 通话结束

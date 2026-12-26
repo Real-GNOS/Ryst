@@ -43,7 +43,7 @@ article-list-title = { $board }：{ $count } 篇
 article-list-empty = 這個看板沒有文章。
 article-missing = 正文檔案讀不出來。
 
-list-hint = Enter 下一頁，數字進入，p 發文，m 信箱，x 聊天室，M 訊息，N 閱讀，q 返回
+list-hint = Enter 下一頁，數字進入，p 發文，m 信箱，x 聊天室，t 對聊，M 訊息，N 閱讀，q 返回
 read-hint = 空白鍵下一頁，r 回覆，d 刪除，E 修改，q 返回
 
 # 刪帖/改帖（只有作者本人；版主刪帖走 M3 的權限層）
@@ -118,3 +118,19 @@ msg-user-missing = 沒有這個帳號：{ $user }
 msg-none = 沒有未讀訊息。
 msg-header = { $user } 給你的訊息（{ $time }）：
 msg-unread = 有 { $count } 條未讀訊息（N 閱讀）
+
+talk-ask = 跟誰聊天：
+talk-calling = 呼叫 { $user } 中…（Ctrl-D 結束）
+talk-accepted = { $user } 答應了
+talk-refused = { $user } 說：{ $reason }
+talk-busy = 對方已經在對聊裡
+talk-offline = 對方不在線
+talk-myself = 不能跟自已聊天
+talk-mid = { $a } 和 { $b } 正在暢談中
+talk-hangup = 對方已離開
+talk-page = ** { $user } 正在呼叫你
+talk-accept-ask = 想跟 { $user } 聊聊天嗎？（y 答應，n 拒絕）
+talk-hint = 輸入後回車，Ctrl-D 結束
+talk-guest = 遊客不能跟人聊天
+talk-refuse-reason = 現在沒空
+talk-ended = 通話結束

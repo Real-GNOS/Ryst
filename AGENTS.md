@@ -12,7 +12,7 @@ Ryst 是 YTHT（一塌糊涂 BBS，C，`src/` + `ythtlib/` 共 **73,970 行**）
 2. **终端是 80×24 cell 模型**：宽度按**显示宽度**计算，不是字节、不是 `chars().count()`。CJK 全角占 2 cell，组合符号占 0。全部走 `unicode-width`。
 3. **中文是源语言**：用户可见文本的错误分支、帮助、提示都以 `zh-CN` 为源，其余语言是翻译。代码里不允许出现直接面向用户的字面量。
 4. **版式是锁定接口（style lock）**：版面列表 / 文章列表 / 信箱列表 / 读帖页 / 聊天室 /
-   正文编辑器的
+   对聊 / 正文编辑器的
    列位置与标记字符由 `docs/tui-style.md` 冻结，`crates/ryst-tui/src/ytht.rs` 实现，
    `crates/ryst-server/tests/golden/*.txt` 逐字节守。**改版式必须同一个提交里改这三样**；
    只改代码不改规格的，维护者直接 `git revert`。telnet 最终是给人用的，"看起来差不多"

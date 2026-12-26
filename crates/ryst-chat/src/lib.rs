@@ -19,6 +19,8 @@
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
+pub mod talk;
+
 use std::collections::VecDeque;
 
 use unicode_width::UnicodeWidthChar;

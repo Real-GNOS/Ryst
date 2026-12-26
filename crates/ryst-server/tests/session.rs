@@ -727,9 +727,6 @@ async fn style_is_locked() {
     client.drain().await;
     let chat = last_frame(&client.seen);
 
-    let update = std::env::var("RYST_GOLDEN_UPDATE").is_ok();
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
-    std::fs::create_dir_all(&dir).unwrap();
     let boards = mask_date(&boards);
     let articles = mask_date(&articles);
     let reader = mask_date(&reader);
@@ -744,23 +741,35 @@ async fn style_is_locked() {
         ("edit.txt", &editor),
         ("chat.txt", &chat),
     ] {
-        let path = dir.join(name);
-        if update {
-            std::fs::write(&path, screen).unwrap();
-            continue;
-        }
-        let expected = std::fs::read_to_string(&path).unwrap_or_else(|_| {
-            panic!(
-                "缺黄金文件 {}；确认版式后 RYST_GOLDEN_UPDATE=1 cargo test 生成",
-                path.display()
-            )
-        });
-        assert_eq!(
-            screen.trim_end(),
-            expected.trim_end(),
-            "版式变了：{name}\n--- 实际 ---\n{screen}\n--- 期望 ---\n{expected}"
-        );
+        check_golden(name, screen);
     }
+}
+
+/// 和 `tests/golden/<name>` 逐行比；设了 `RYST_GOLDEN_UPDATE` 就改为写入。
+///
+/// 版式是锁定接口（`AGENTS.md` §1.4）：改动必须同一提交改实现、`docs/tui-style.md`
+/// 与这里，三级一起过。
+#[track_caller]
+fn check_golden(name: &str, screen: &str) {
+    let update = std::env::var("RYST_GOLDEN_UPDATE").is_ok();
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(name);
+    if update {
+        std::fs::write(&path, screen).unwrap();
+        return;
+    }
+    let expected = std::fs::read_to_string(&path).unwrap_or_else(|_| {
+        panic!(
+            "缺黄金文件 {}；确认版式后 RYST_GOLDEN_UPDATE=1 cargo test 生成",
+            path.display()
+        )
+    });
+    assert_eq!(
+        screen.trim_end(),
+        expected.trim_end(),
+        "版式变了：{name}\n--- 实际 ---\n{screen}\n--- 期望 ---\n{expected}"
+    );
 }
 
 /// 读帖页 `E` 改帖：同 `filetime` 重写正文与标题，`.DIR` 记录里的标题跟着变。
@@ -1258,4 +1267,99 @@ async fn message_between_two_sessions() {
         4 + 40
     );
     assert!(!mine.join("msgindex2").exists());
+}
+
+/// 对聊：A 呼叫 B、B 回车答应、A 说一句、A 按 Ctrl-D——B 依次看到呼叫提示、
+/// 半屏对聊、那句话、以及“对方已离开”。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_sessions_talk_half_screen() {
+    let dir = tempdir("talk");
+    let bbshome = fixture(&dir, 0x1122_3344, false);
+    add_user(&bbshome, b"ahui", 0x2233_4455, "secret");
+    let (addr, listener) = start(&dir, bbshome.clone()).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    // 被呼叫人先上线，否则 `ask` 会认为对方不在线。
+    let mut callee = Client::connect(addr).await;
+    callee.expect("测试站").await;
+    callee.send("\r").await;
+    callee.login("ahui", "secret").await;
+    callee.expect("版面列表").await;
+
+    let mut caller = Client::connect(addr).await;
+    caller.expect("测试站").await;
+    caller.send("\r").await;
+    caller.login("test", "secret").await;
+    caller.expect("版面列表").await;
+    caller.send("t\r").await;
+    caller.expect("跟谁聊天").await;
+    caller.send("ahui\r").await;
+    caller.expect("呼叫 ahui").await;
+
+    // 被呼叫人：列表页（200ms 轮询一次）出现呼叫提示。
+    callee.expect("test 正在呼叫你").await;
+    callee.settle().await;
+    eprintln!("=== page ===\n{}", last_frame(&callee.seen));
+    callee.clear();
+    // 回车就是答应（原版 `[Y]` 是默认值）。
+    callee.send("\r").await;
+    callee.settle().await;
+    eprintln!("=== talk ===\n{}", last_frame(&callee.seen));
+    callee.clear();
+
+    caller.send("晚上一起看内核邮件列表\r").await;
+    callee.expect("晚上一起看内核邮件列表").await;
+
+    caller.send("\u{4}").await;
+    callee.expect("对方已离开").await;
+}
+
+/// 对聊的两帧版式：呼叫提示、半屏对聊。版式锁在 `docs/tui-style.md` §7。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn talk_style_is_locked() {
+    let dir = tempdir("talkgold");
+    let bbshome = fixture(&dir, 0x1122_3344, false);
+    add_user(&bbshome, b"ahui", 0x2233_4455, "secret");
+    let (addr, listener) = start(&dir, bbshome.clone()).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut callee = Client::connect(addr).await;
+    callee.expect("测试站").await;
+    callee.send("\r").await;
+    callee.login("ahui", "secret").await;
+    callee.expect("版面列表").await;
+
+    let mut caller = Client::connect(addr).await;
+    caller.expect("测试站").await;
+    caller.send("\r").await;
+    caller.login("test", "secret").await;
+    caller.expect("版面列表").await;
+    caller.send("t\r").await;
+    caller.expect("跟谁聊天").await;
+    caller.send("ahui\r").await;
+    caller.expect("呼叫 ahui").await;
+
+    callee.expect("test 正在呼叫你").await;
+    callee.settle().await;
+    check_golden("talk_ask.txt", &last_frame(&callee.seen));
+
+    callee.clear();
+    callee.send("\r").await;
+    callee.expect("正在畅谈中").await;
+    callee.settle().await;
+    check_golden("talk.txt", &mask_date(&last_frame(&callee.seen)));
+
+    // 收尾：别把连接留在对聊里。
+    caller.send("\u{4}").await;
+    callee.expect("对方已离开").await;
 }
