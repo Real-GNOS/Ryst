@@ -32,7 +32,7 @@
 use std::io::Write;
 
 use ryst_records::RecordError;
-use ryst_records::article::{self, ArticleHeader, BoardDir};
+use ryst_records::article::{self, ArticleHeader, BoardDir, FH_DEL, FH_DIGEST, FH_MARKED, FH_SPEC};
 use ryst_records::sizebyte::numbyte;
 
 use crate::Board;
@@ -53,6 +53,24 @@ pub struct Post<'a> {
     pub domain: &'a str,
     /// 回复时传父帖：`thread` 字段用它的 `thread`（0 则用它的 `filetime`）。
     pub parent: Option<&'a ArticleHeader>,
+}
+
+/// 改帖的入参：除 `filetime` 外全要（正文重写，标题也一起写）。
+pub struct Edit<'a> {
+    /// 原文记录（决定 `filetime` 与落盘文件名）。
+    pub header: &'a ArticleHeader,
+    /// 作者 userid。
+    pub author: &'a str,
+    /// 昵称。
+    pub nick: &'a str,
+    /// 新标题。
+    pub title: &'a str,
+    /// 新正文。
+    pub body: &'a str,
+    /// 站点名。
+    pub site_name: &'a str,
+    /// 站点域名。
+    pub domain: &'a str,
 }
 
 /// 发帖结果。
@@ -201,6 +219,109 @@ impl Board {
 
         article::append_record(&dir_path, &record)?;
         Ok(Posted { header: record })
+    }
+
+    /// 改帖：用**同一个 `filetime`** 重写正文文件，并刷新 `.DIR` 记录里的
+    /// `edittime` / `sizebyte`（`edit.c` 的 `write_header()` 每次存盘都重写整份头，
+    /// 发信站时间取“这次存盘的时间”，没有额外的“修改于”标记）。
+    pub fn edit(&self, edit: &Edit<'_>) -> Result<ArticleHeader, RecordError> {
+        let title_bytes = encode_gbk(edit.title)?;
+        if title_bytes.len() > 59 {
+            return Err(RecordError::Io {
+                path: edit.title.to_owned(),
+                source: std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "标题超过 59 字节（GBK 下约 29 个汉字）",
+                ),
+            });
+        }
+        let body_bytes = encode_gbk(edit.body)?;
+        let post = Post {
+            author: edit.author,
+            nick: edit.nick,
+            title: edit.title,
+            body: edit.body,
+            site_name: edit.site_name,
+            domain: edit.domain,
+            parent: None,
+        };
+        let text = render(
+            &post,
+            self.name(),
+            &title_bytes,
+            &body_bytes,
+            edit.header.filetime,
+        );
+        let target = self.body_path(edit.header.filetime);
+        // 先写临时文件再 rename：中途崩掉不会留下半个正文。
+        let temp = target.with_extension("A.tmp");
+        std::fs::write(&temp, &text).map_err(|source| RecordError::Io {
+            path: temp.display().to_string(),
+            source,
+        })?;
+        std::fs::rename(&temp, &target).map_err(|source| RecordError::Io {
+            path: target.display().to_string(),
+            source,
+        })?;
+
+        let dir_path = self.root().join("boards").join(self.name()).join(".DIR");
+        let mut dir = BoardDir::open(&dir_path)?;
+        let Some(slot) = dir.find_by_filetime(edit.header.filetime) else {
+            return Err(RecordError::Io {
+                path: dir_path.display().to_string(),
+                source: std::io::Error::new(std::io::ErrorKind::NotFound, "这帖已经不在 .DIR 里"),
+            });
+        };
+        let mut record = dir.get(slot)?;
+        record.title = [0u8; 60];
+        record.title[..title_bytes.len()].copy_from_slice(&title_bytes);
+        record.edittime = now_secs() as i32;
+        record.sizebyte = numbyte(u32::try_from(text.len()).unwrap_or(u32::MAX));
+        dir.update_record(slot, &record)?;
+        Ok(record)
+    }
+
+    /// 删帖（`cancelpost()`）：先把记录抄进 `.DELETED`（版主删自己的进 `.JUNK`），
+    /// 再给 `.DIR` 里的原记录打 `FH_DEL`。
+    ///
+    /// 正文文件**不移动也不删除**（`article.c:279` 的注释写明“filename is not changed”），
+    /// 这样回复链里的 `filetime` 仍然指得到东西。
+    pub fn cancel(
+        &self,
+        header: &ArticleHeader,
+        userid: &str,
+        owned: bool,
+    ) -> Result<(), RecordError> {
+        let dir_path = self.root().join("boards").join(self.name()).join(".DIR");
+        let mut dir = BoardDir::open(&dir_path)?;
+        let Some(slot) = dir.find_by_filetime(header.filetime) else {
+            return Err(RecordError::Io {
+                path: dir_path.display().to_string(),
+                source: std::io::Error::new(std::io::ErrorKind::NotFound, "这帖已经不在 .DIR 里"),
+            });
+        };
+        let mut record = dir.get(slot)?;
+        if record.accessed & FH_DEL != 0 {
+            return Ok(());
+        }
+
+        // 存档记录：清标记、`deltime` 记天数、标题变 “标题 - 删帖人”（`%-32.32s`）。
+        let mut archived = record;
+        archived.accessed &= !(FH_MARKED | FH_SPEC | FH_DIGEST);
+        archived.deltime = u8::try_from((now_secs() / 86400) % 100).unwrap_or(0);
+        let stamped = format!("{} - {userid}", crate::title_of(&record));
+        let stamped = encode_gbk(&stamped)?;
+        let stamped = &stamped[..stamped.len().min(32)];
+        archived.title = [0u8; 60];
+        archived.title[..stamped.len()].copy_from_slice(stamped);
+
+        let board_dir = self.root().join("boards").join(self.name());
+        let archive = board_dir.join(if owned { ".JUNK" } else { ".DELETED" });
+        ryst_records::article::append_record(&archive, &archived)?;
+
+        record.accessed |= FH_DEL;
+        dir.update_record(slot, &record)?;
+        Ok(())
     }
 
     /// 正文文件路径。

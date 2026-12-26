@@ -238,3 +238,92 @@ fn read_numposts(site: &Site, userid: &str) -> u32 {
     let index = file.find(userid.as_bytes()).expect("用户存在");
     file.get(index).unwrap().numposts
 }
+
+/// 改帖：同一 `filetime` 重写正文，`.DIR` 的 `edittime`/`sizebyte` 跟着变。
+#[test]
+fn edit_rewrites_body_and_keeps_filetime() {
+    let root = fixture("edit");
+    let site = Site::new(&root);
+    let board = site.board("Test").unwrap();
+    let posted = board
+        .post(&Post {
+            author: "yin",
+            nick: "应",
+            title: "原标题",
+            body: "原正文\n",
+            site_name: "Ryst",
+            domain: "ryst.local",
+            parent: None,
+        })
+        .unwrap();
+
+    let edited = board
+        .edit(&ryst_board::post::Edit {
+            header: &posted.header,
+            author: "yin",
+            nick: "应",
+            title: "新标题",
+            body: "新正文\n",
+            site_name: "Ryst",
+            domain: "ryst.local",
+        })
+        .unwrap();
+
+    assert_eq!(edited.filetime, posted.header.filetime);
+    assert_ne!(edited.edittime, 0);
+    // 正文文件只有一份：老内容被覆盖，不是新开 filetime。
+    let body = board.body_text(&edited).unwrap();
+    assert!(body.contains("新正文"));
+    assert!(!body.contains("原正文"));
+    assert!(body.contains("新标题"));
+    // `.DIR` 里还是这一条。
+    let dir = BoardDir::open(root.join("boards/Test/.DIR")).unwrap();
+    assert_eq!(dir.len(), 1);
+}
+
+/// 删帖：`.DELETED` 留档（标题加 “ - 删帖人”、带 `deltime`），原记录打 `FH_DEL`，
+/// 正文文件保留。
+#[test]
+fn cancel_archives_to_deleted_and_marks_record() {
+    let root = fixture("cancel");
+    let site = Site::new(&root);
+    let board = site.board("Test").unwrap();
+    let posted = board
+        .post(&Post {
+            author: "yin",
+            nick: "应",
+            title: "要删的帖",
+            body: "正文\n",
+            site_name: "Ryst",
+            domain: "ryst.local",
+            parent: None,
+        })
+        .unwrap();
+
+    board.cancel(&posted.header, "yin", false).unwrap();
+
+    let dir = BoardDir::open(root.join("boards/Test/.DIR")).unwrap();
+    let record = dir.get(0).unwrap();
+    assert_ne!(record.accessed & ryst_records::article::FH_DEL, 0);
+
+    let archived = BoardDir::open(root.join("boards/Test/.DELETED")).unwrap();
+    assert_eq!(archived.len(), 1);
+    let a = archived.get(0).unwrap();
+    assert_eq!(a.filetime, posted.header.filetime);
+    assert!(ryst_board::title_of(&a).ends_with(" - yin"));
+    // 正文文件没被删：回复链还指得到。
+    assert!(
+        root.join("boards/Test")
+            .join(posted.header.body_filename())
+            .is_file()
+    );
+
+    // 再删一次是幂等的。
+    board.cancel(&posted.header, "yin", false).unwrap();
+    assert_eq!(
+        BoardDir::open(root.join("boards/Test/.DELETED"))
+            .unwrap()
+            .len(),
+        1
+    );
+}
