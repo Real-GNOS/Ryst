@@ -24,6 +24,7 @@ use thiserror::Error;
 
 use tokio::net::TcpListener;
 
+pub mod chatd;
 pub mod session;
 
 pub use session::{SessionText, SessionUser, SiteInfo, run_session};
@@ -294,7 +295,7 @@ async fn handle(
 /// 不是 `Send`。只要它出现在 `async fn` 的函数体里，rustc 就会把整个 future 判成
 /// `!Send`，`tokio::spawn(serve_on(..))` 直接编译不过。把它挡在 async 之外，
 /// future 里就只剩下 `String`。
-fn load_session_text(
+pub(crate) fn load_session_text(
     locales_dir: &std::path::Path,
     lang: &str,
 ) -> Result<SessionText, ServerError> {

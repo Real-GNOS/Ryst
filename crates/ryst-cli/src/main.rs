@@ -58,7 +58,7 @@ struct Cli {
 /// 子命令。`serve` 是服务端入口，其余留给 M2+。
 #[derive(Subcommand, Debug)]
 enum Command {
-    /// Run the server (telnet listener; M0.5 只画 banner).
+    /// Run the server (telnet listener).
     Serve {
         /// Config file to read instead of `/etc/ryst/config`.
         #[arg(long, value_name = "PATH")]
@@ -68,6 +68,89 @@ enum Command {
         #[arg(long, value_name = "ADDR")]
         listen: Option<String>,
     },
+
+    /// Run the standalone chat server (原版 `bin/bbschatd`).
+    ///
+    /// 从 `--listen` 的端口起连开四个：`port`、`port+1`、`port+2`、`port+3`，
+    /// 依次是国际会议厅、咖啡红茶馆、版主会议室、管理者会议室。协议见 `docs/chatd.md`。
+    Servchat {
+        /// Base address; the four room ports start here.
+        #[arg(long, value_name = "ADDR", default_value = "0.0.0.0:7201")]
+        listen: String,
+
+        /// Config file (只用到 `lang` 与 `locales_dir`，不读 `bbshome`).
+        #[arg(long, value_name = "PATH")]
+        config: Option<String>,
+    },
+}
+
+/// `ryst servchat`：起独立聊天服务器（原版 `bin/bbschatd`）。
+///
+/// 只用到配置里的 `lang` 与 `locales_dir`：聊天服务器不碰 `bbshome`，也不校验它
+/// （`check_bbshome()` 是 `serve` 的事）。
+fn run_servchat(
+    i18n: &I18n,
+    config_path: Option<String>,
+    listen: String,
+    lang: Option<String>,
+) -> ExitCode {
+    let path = config_path.unwrap_or_else(|| ryst_server::CONFIG_PATH.to_owned());
+    let (config, warnings) = match ServerConfig::load(&path) {
+        Ok(pair) => pair,
+        Err(error) => {
+            let mut args = FluentArgs::new();
+            args.set("error", error.to_string());
+            eprintln!("{}", i18n.text("serve-failed", Some(&args)));
+            return ExitCode::FAILURE;
+        }
+    };
+    for warning in warnings {
+        eprintln!("ryst: {warning}");
+    }
+
+    let base: std::net::SocketAddr = match listen.parse() {
+        Ok(addr) => addr,
+        Err(error) => {
+            let mut args = FluentArgs::new();
+            args.set("error", format!("{listen}: {error}"));
+            eprintln!("{}", i18n.text("serve-failed", Some(&args)));
+            return ExitCode::FAILURE;
+        }
+    };
+    let locales_dir = if config.locales_dir.as_os_str().is_empty() {
+        ryst_i18n::dev_locales_dir()
+    } else {
+        config.locales_dir.clone()
+    };
+    let lang = lang.unwrap_or(config.lang);
+
+    let mut args = FluentArgs::new();
+    args.set("listen", base.to_string());
+    args.set("port", i64::from(base.port()));
+    args.set("last", i64::from(base.port()) + 3);
+    println!("{}", i18n.text("chatd-start", Some(&args)));
+
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            let mut args = FluentArgs::new();
+            args.set("error", error.to_string());
+            eprintln!("{}", i18n.text("serve-failed", Some(&args)));
+            return ExitCode::FAILURE;
+        }
+    };
+    match runtime.block_on(ryst_server::chatd::serve_chat(base, &locales_dir, &lang)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            let mut args = FluentArgs::new();
+            args.set("error", error.to_string());
+            eprintln!("{}", i18n.text("serve-failed", Some(&args)));
+            ExitCode::FAILURE
+        }
+    }
 }
 
 fn main() -> ExitCode {
@@ -100,6 +183,9 @@ fn main() -> ExitCode {
     if cli.command.is_some() {
         return match cli.command {
             Some(Command::Serve { config, listen }) => run_serve(&i18n, config, listen, lang_flag),
+            Some(Command::Servchat { listen, config }) => {
+                run_servchat(&i18n, config, listen, lang_flag)
+            }
             None => ExitCode::SUCCESS,
         };
     }
@@ -134,6 +220,9 @@ fn main() -> ExitCode {
 
     match cli.command {
         Some(Command::Serve { config, listen }) => run_serve(&i18n, config, listen, lang_flag),
+        Some(Command::Servchat { listen, config }) => {
+            run_servchat(&i18n, config, listen, lang_flag)
+        }
         None => {
             println!();
             println!("{}", i18n.text("cli-usage", None));

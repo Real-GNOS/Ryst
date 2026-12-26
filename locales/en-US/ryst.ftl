@@ -140,3 +140,4 @@ msg-rejected = That user refuses your messages
 msg-backlog = That user still has unread messages
 talk-rejected = That user refuses your page
 talk-pager-off = That user turned the pager off
+chatd-start = Chat server on { $listen }; four rooms on { $port }-{ $last }

@@ -385,7 +385,7 @@ impl SessionText {
     }
 
     /// 把 `{name}` 占位符替换成实际值。
-    fn fill(&self, template: &str, pairs: &[(&str, &str)]) -> String {
+    pub(crate) fn fill(&self, template: &str, pairs: &[(&str, &str)]) -> String {
         let mut out = template.to_owned();
         for (key, value) in pairs {
             out = out.replace(&format!("{{{key}}}"), value);
@@ -414,6 +414,9 @@ fn placeholder(name: &'static str) -> fluent_bundle::FluentArgs<'static> {
         "reason" => "{reason}",
         "a" => "{a}",
         "b" => "{b}",
+        "listen" => "{listen}",
+        "port" => "{port}",
+        "last" => "{last}",
         _ => "{value}",
     };
     args(&[(name, literal)])

@@ -19,6 +19,15 @@ Ryst 是 YTHT（一塌糊涂 BBS，C，`src/` + `ythtlib/` 共 **73,970 行**）
    不算通过。
 5. **不做功能扩张**：v1 不做 YTHT 没有的社交功能、算法推荐、App 客户端。裁剪清单见 `ROADMAP.md` 的"明确不做"。
 
+#### 对外协议里哪些是契约、哪些不是
+
+磁盘格式（§1.1）和终端版式（§1.4）是**对 YTHT 的兼容契约**，逐字节/逐列锁死。
+
+反方向要分清：`ryst servchat` 的**线上字节不是契约**——原版 `bbschatd` 的源码
+不在 `lytsing/ytht` 克隆里（`bin/` 只有启动脚本），无从逐字对齐。它的协议以
+`docs/chatd.md` 为准，改协议只改那一个文件和 `crates/ryst-server/src/chatd.rs`，
+不影响 `docs/tui-style.md` 的任何一列。
+
 ---
 
 ## 2. 构建与测试

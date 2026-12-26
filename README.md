@@ -27,7 +27,7 @@ cargo run -p ryst-cli -- --lang zh-TW
 | `ryst-tui` | 80×24 cell 屏、全角续格、grapheme 断行、翻页器 | 完成（版式与输出未做） |
 | `ryst-telnet` | `IAC` 协商、`NAWS`/`TTYPE` | 完成 |
 | `ryst-server` | 配置、banner 热重载、监听、会话循环（登录→版面→文章→正文→发帖/回复→站内信） | 完成（M1 + M2 前半） |
-| `ryst-cli` | 产 bin `ryst`；`serve`、`--check <bbshome>`、`--dump <bbshome>`（互操作清单） | 完成 |
+| `ryst-cli` | 产 bin `ryst`；`serve`、`servchat`、`--check <bbshome>`、`--dump <bbshome>`（互操作清单） | 完成 |
 
 ## 跑起来（服务端）
 
@@ -36,7 +36,8 @@ cargo run -p ryst-cli -- --lang zh-TW
 
 ```sh
 cargo build --release -p ryst-cli      # 产物：target/release/ryst
-target/release/ryst serve              # 启动服务端
+target/release/ryst serve              # 启动服务端（telnet，默认 0.0.0.0:23）
+target/release/ryst servchat           # 启动独立聊天服务器（7201–7204 四个房间）
 ```
 
 部署布局是公开契约（细节见 `AGENTS.md` §2.2）：

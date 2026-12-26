@@ -96,6 +96,9 @@ YTHT 最后一个上游提交是 2014 年前后的 2008-08-23 版快照，`lytsi
     `本文已经于 <ctime> 被 <userid> 撤回`
   - 拣垃圾 `J`：`mail_rjunk()`——垃圾文件整份当正文投回信箱
 - [x] `ryst-chat`：多人聊天室（`chat.c` 的房间/代号/话题/行内命令；进程内 `Hub` 代替 `bbschatd`）
+- [x] `ryst servchat`：独立聊天服务器（原版 `bin/bbschatd`）——`--listen` 基址起连开四个端口，
+      一端口一房间；行协议、`/b` `/c` `/n` `/r` `/t` `/d` `/h`、20 行回放、200ms 拉取；
+      协议与差异见 `docs/chatd.md`，4 个真 TCP 集成测试在 `crates/ryst-server/tests/chatd.rs`
   - 四个房间（国际会议厅/咖啡红茶馆/版主会议室/管理者会议室）、代号 8 cell、`/b` `/c` `/n` `/r` `/t` `/d` `/h`
   - 会话键位：版面列表 `x` 进聊天室；屏幕骨架（顶栏/分隔线/20 行消息区/输入行）冻结在 `docs/tui-style.md` §6
 - [x] `ryst-chat`：两人对聊（`talk.c` 的 `ttt_talk()` / `talkreply()` / `do_talk()`）
