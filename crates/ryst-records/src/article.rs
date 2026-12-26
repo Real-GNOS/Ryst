@@ -285,6 +285,87 @@ impl BoardDir {
         })
     }
 
+    /// 在锁内**原地改写一条记录**（`substitute_record()` 语义：只动这 128 字节）。
+    ///
+    /// 与 `set()` + `save()` 的区别：后者整文件重写，会把并发追加的记录覆盖掉；
+    /// 读信置 `FH_READ` 这类“改一个字段”的操作必须走这里。
+    pub fn update_record(&mut self, index: usize, fh: &ArticleHeader) -> Result<(), RecordError> {
+        use fs2::FileExt;
+        let off = index * FILEHEADER_LEN;
+        if index >= self.len() {
+            return Err(RecordError::OutOfRange {
+                index,
+                total: self.len(),
+            });
+        }
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&self.path)
+            .map_err(|source| RecordError::Io {
+                path: self.path.clone(),
+                source,
+            })?;
+        file.lock_exclusive().map_err(|source| RecordError::Io {
+            path: self.path.clone(),
+            source,
+        })?;
+        let mut buf = [0u8; FILEHEADER_LEN];
+        fh.write_to(&mut buf);
+        let result = {
+            use std::io::{Seek, SeekFrom, Write};
+            let mut handle = &file;
+            handle
+                .seek(SeekFrom::Start(off as u64))
+                .and_then(|_| handle.write_all(&buf))
+        };
+        let _ = fs2::FileExt::unlock(&file);
+        result.map_err(|source| RecordError::Io {
+            path: self.path.clone(),
+            source,
+        })?;
+        self.bytes[off..off + FILEHEADER_LEN].copy_from_slice(&buf);
+        Ok(())
+    }
+
+    /// 删掉一条记录并把文件截短（`delete_dir_callback()` 语义：`memmove` + `ftruncate`）。
+    ///
+    /// 注意这和“版面删帖”不同：版面的删帖会留 `FH_DEL` 记录，信箱删信是**物理移除**。
+    pub fn remove_by_filetime(&mut self, filetime: i32) -> Result<bool, RecordError> {
+        use fs2::FileExt;
+        let Some(index) = self.find_by_filetime(filetime) else {
+            return Ok(false);
+        };
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&self.path)
+            .map_err(|source| RecordError::Io {
+                path: self.path.clone(),
+                source,
+            })?;
+        file.lock_exclusive().map_err(|source| RecordError::Io {
+            path: self.path.clone(),
+            source,
+        })?;
+        let off = index * FILEHEADER_LEN;
+        self.bytes.drain(off..off + FILEHEADER_LEN);
+        let result = {
+            use std::io::{Seek, SeekFrom, Write};
+            let mut handle = &file;
+            handle
+                .seek(SeekFrom::Start(off as u64))
+                .and_then(|_| handle.write_all(&self.bytes[off..]))
+                .and_then(|_| handle.set_len(self.bytes.len() as u64))
+        };
+        let _ = fs2::FileExt::unlock(&file);
+        result.map_err(|source| RecordError::Io {
+            path: self.path.clone(),
+            source,
+        })?;
+        Ok(true)
+    }
+
     /// 全零记录（洞）的数量。YTHT 允许中间留洞。
     #[must_use]
     pub fn hole_count(&self) -> usize {

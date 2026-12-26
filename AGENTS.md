@@ -106,19 +106,19 @@ locales/
 
 ```ftl
 # 好
-board.read.denied = 你没有阅读「{ $board }」的权限。
+board-read-denied = 你没有阅读「{ $board }」的权限。
 mail-unread = { $count ->
     [0] 没有未读信件
    *[other] { $count } 封未读
 }
 # 坏：把句子切碎拼接
-board.read.denied-prefix = 你没有阅读
+board-read-denied-prefix = 你没有阅读
 ```
 
 **规则**：
 
 1. 新增字符串先改 `zh-CN`，同一次提交内补齐 `en-US`、`zh-TW`。
-2. 代码里只允许 `i18n.text("board.read.denied", args)`，不允许把 `.ftl` 的键拼进字符串，也不允许在 Rust 里回退成英文。
+2. 代码里只允许 `i18n.text("board-read-denied", args)`，不允许把 `.ftl` 的键拼进字符串，也不允许在 Rust 里回退成英文。
 3. 变量名用 `$snake_case`，只传「名词性」参数（名字、数量、路径）；**不要**把整句放进参数。
 4. 终端宽度相关文案必须考虑翻译后变长：需要换行的用 Fluent 的换行，不靠 `\n` 硬切。
 5. `cargo test -p ryst-i18n` 会检查：所有 locale 的 id 集合与 `zh-CN` 完全一致、每个 id 的占位符集合一致、没有空值。**这条测试红了就是没干完。**

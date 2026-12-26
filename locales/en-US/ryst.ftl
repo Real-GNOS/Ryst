@@ -59,9 +59,14 @@ reply-prefix = Re:
 mail-list-title = Mailbox: { $count } message(s)
 mail-list-empty = Your mailbox is empty.
 mail-list-hint = number = read, s = send, q = back
-mail-read-hint = Space = next page, q = back
+mail-read-hint = Space = next page, r = reply, d = delete, q = back
 mail-send-to = To:
 mail-no-user = No such user: { $user }
 mail-sent = Sent to { $user }, filetime={ $filetime }.
 mail-send-failed = Send failed: { $error }
 mail-guest = Guests have no mailbox. Press any key
+
+mail-list-title-unread = Mailbox: { $count } message(s), { $unread } unread
+mail-ask-delete = Delete mail [{ $title }]? (y = yes, any other key cancels)
+mail-delete-failed = Delete failed: { $error }
+mail-unread-line = { $count } unread mail(s)

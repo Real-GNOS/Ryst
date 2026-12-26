@@ -435,3 +435,70 @@ async fn mail_send_and_read_from_session() {
         "应有 M.<filetime>.A：{names:?}"
     );
 }
+
+/// 读信置已读、`r` 回信（`Re:` 标题 + 引文块）、`d` 删信。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mail_reply_and_delete_from_session() {
+    let dir = tempdir("mailrw");
+    let bbshome = fixture(&dir, 0x3333_4444, false);
+    let (addr, listener) = start(&dir, bbshome.clone()).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(150)).await;
+
+    // 先由会话寄一封给自己，再用第二个会话读它、回它、删它。
+    let mut writer = Client::connect(addr).await;
+    writer.expect("测试站").await;
+    writer.send("\r").await;
+    writer.login("test", "secret").await;
+    writer.expect("版面列表").await;
+    writer.send("m\r").await;
+    writer.expect("信箱").await;
+    writer.send("s\r").await;
+    writer.expect("收信人").await;
+    writer.send("test\r").await;
+    writer.expect("标题").await;
+    writer.send("原信\r").await;
+    writer.expect("正文").await;
+    writer.send("来信内容\r.\r").await;
+    writer.expect("已寄给 test").await;
+
+    let mut reader = Client::connect(addr).await;
+    reader.expect("测试站").await;
+    reader.send("\r").await;
+    reader.login("test", "secret").await;
+    reader.expect("封未读信件").await; // 版面列表顶行的未读提示
+    reader.send("m\r").await;
+    reader.expect("信箱：1 封（未读 1 封）").await;
+
+    // 读一封 → 已读
+    reader.send("1\r").await;
+    reader.expect("来信内容").await;
+    reader.send("q").await;
+    reader.expect("信箱：1 封（未读 0 封）").await;
+
+    // r 回信
+    reader.send("1\r").await;
+    reader.expect("来信内容").await;
+    reader.send("r").await;
+    reader.expect("标题").await;
+    reader.send("\r").await; // 用默认 Re: 标题
+    reader.expect("正文").await;
+    reader.send("回信内容\r.\r").await;
+    reader.expect("已寄给 test").await;
+    reader.send("\r").await;
+
+    // 回信进了信箱：现在 2 封
+    reader.expect("信箱：2 封").await;
+
+    // 信箱列表新信在上：1 号是刚寄出的回信，删它
+    reader.send("1\r").await;
+    reader.expect("Re: 原信").await;
+    reader.send("d").await;
+    reader.expect("删除信件 [Re: 原信]").await;
+    reader.send("y").await;
+    reader.expect("信箱：1 封").await;
+}

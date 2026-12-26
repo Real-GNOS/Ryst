@@ -106,6 +106,14 @@ pub struct SessionText {
     pub mail_send_failed: String,
     /// 游客没有信箱。
     pub mail_guest: String,
+    /// 信箱列表标题模板（含未读），`{count}`、`{unread}`。
+    pub mail_list_title_unread: String,
+    /// 未读信数模板，`{count}`。
+    pub mail_unread: String,
+    /// 删信确认模板，`{title}`。
+    pub mail_ask_delete: String,
+    /// 删信失败模板，`{error}`。
+    pub mail_delete_failed: String,
 }
 
 impl SessionText {
@@ -152,6 +160,15 @@ impl SessionText {
             ),
             mail_send_failed: i18n.text("mail-send-failed", Some(&placeholder("error"))),
             mail_guest: i18n.text("mail-guest", None),
+            mail_list_title_unread: i18n.text(
+                "mail-list-title-unread",
+                Some(&args(&[("count", "{count}"), ("unread", "{unread}")])),
+            ),
+            // 不能用 `mail-unread`：那是 select 复数消息，运行期只能替换**字面量**占位符，
+            // 传字符串会让 Fluent 选不中分支、渲染成空串。这里用不带 select 的一行版。
+            mail_unread: i18n.text("mail-unread-line", Some(&placeholder("count"))),
+            mail_ask_delete: i18n.text("mail-ask-delete", Some(&placeholder("title"))),
+            mail_delete_failed: i18n.text("mail-delete-failed", Some(&placeholder("error"))),
         }
     }
 
@@ -174,6 +191,8 @@ fn placeholder(name: &'static str) -> fluent_bundle::FluentArgs<'static> {
         "count" => "{count}",
         "error" => "{error}",
         "filetime" => "{filetime}",
+        "title" => "{title}",
+        "board" => "{board}",
         _ => "{value}",
     };
     args(&[(name, literal)])
@@ -545,6 +564,13 @@ where
                 &[("count", &names.len().to_string())],
             ),
         ];
+        if !user.guest {
+            // 有未读信就在版面列表上顶一行，省得每次都要进信箱才知道（YTHT 顶栏同款）。
+            let unread = ryst_mail::unread_count(site.root(), &user.userid);
+            if unread > 0 {
+                lines.push(text.fill(&text.mail_unread, &[("count", &unread.to_string())]));
+            }
+        }
         let start = page * rows;
         for (offset, index) in (start..names.len()).take(rows).enumerate() {
             lines.push(format!(
@@ -706,7 +732,13 @@ fn wrap_body(body: &str, cols: usize) -> Vec<String> {
 }
 
 /// 只读分页：`more.c` 的翻页键位，`q` 退出。信箱读信直接用它。
-async fn page_body<S>(conn: &mut Conn<S>, header: &str, body: &str, hint: &str) -> io::Result<()>
+async fn page_body<S>(
+    conn: &mut Conn<S>,
+    header: &str,
+    body: &str,
+    hint: &str,
+    extra: &[u8],
+) -> io::Result<Option<u8>>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -729,8 +761,11 @@ where
         screen.push(footer);
         conn.draw(&screen).await?;
         let Some(byte) = conn.read_byte().await? else {
-            return Ok(());
+            return Ok(None);
         };
+        if extra.contains(&byte) {
+            return Ok(Some(byte));
+        }
         match PagerKey::from_byte(byte) {
             Some(PagerKey::Space) => {
                 offset = (offset + body_rows.saturating_sub(1)).min(max_offset)
@@ -740,7 +775,7 @@ where
             Some(PagerKey::PageUp) => offset = offset.saturating_sub(body_rows.saturating_sub(1)),
             Some(PagerKey::End) => offset = max_offset,
             Some(PagerKey::Home) => offset = 0,
-            Some(PagerKey::Quit) => return Ok(()),
+            Some(PagerKey::Quit) => return Ok(None),
             None => continue,
         }
     }
@@ -777,6 +812,7 @@ where
         let rows = page_rows(conn.rows);
         let pages = mails.len().div_ceil(rows).max(1);
         page %= pages;
+        let unread = ryst_mail::unread_count(site.root(), &user.userid);
         if mails.is_empty() {
             conn.draw(&[
                 text.fill(&text.mail_list_title, &[("count", "0")]),
@@ -787,8 +823,11 @@ where
         } else {
             // 信箱列表新信在上：YTHT 的 mail 列表就是这个习惯。
             let mut lines = vec![text.fill(
-                &text.mail_list_title,
-                &[("count", &mails.len().to_string())],
+                &text.mail_list_title_unread,
+                &[
+                    ("count", &mails.len().to_string()),
+                    ("unread", &unread.to_string()),
+                ],
             )];
             let start = page * rows;
             for (offset, mail) in mails.iter().rev().skip(start).take(rows).enumerate() {
@@ -833,8 +872,115 @@ where
             ryst_board::author_of(&mail.header),
             mail.header.filetime
         );
-        page_body(conn, &header, &mail.body, &text.mail_read_hint).await?;
+        // 读信即置 `FH_READ`（`mail.c:706`）；写回失败只记 stderr，不影响阅读。
+        if let Err(error) = mailbox.mark_read(&mail.header) {
+            eprintln!("ryst: 标记已读失败：{error}");
+        }
+        let key = page_body(conn, &header, &mail.body, &text.mail_read_hint, b"dDrR").await?;
+        match key {
+            Some(b'd' | b'D') => {
+                let question = text.fill(
+                    &text.mail_ask_delete,
+                    &[("title", &ryst_board::title_of(&mail.header))],
+                );
+                conn.draw(&[question, text.enter_hint.clone()]).await?;
+                let Some(answer) = conn.read_byte().await? else {
+                    return Ok(());
+                };
+                if !matches!(answer, b'y' | b'Y') {
+                    continue;
+                }
+                match mailbox.delete(&mail.header) {
+                    Ok(true) => {}
+                    Ok(false) => {}
+                    Err(error) => {
+                        let message =
+                            text.fill(&text.mail_delete_failed, &[("error", &error.to_string())]);
+                        conn.draw(&[message, text.enter_hint.clone()]).await?;
+                        let _ = conn.read_byte().await?;
+                    }
+                }
+            }
+            Some(b'r' | b'R') => {
+                reply_mail(conn, site, text, user, info, mail).await?;
+            }
+            _ => {}
+        }
     }
+}
+
+/// 回信：收信人固定为原信 `owner`（`fh2owner()` 已截断到 `.`/`@`/空格），
+/// 标题 `Re: ...`，正文末尾附引文块（`【 在 X 的来信中提到: 】` + `: ` 前缀）。
+async fn reply_mail<S>(
+    conn: &mut Conn<S>,
+    site: &Site,
+    text: &SessionText,
+    user: &SessionUser,
+    info: &SiteInfo,
+    mail: &ryst_mail::Mail,
+) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let to = String::from_utf8_lossy(ryst_board::author_of(&mail.header).as_bytes()).into_owned();
+    let to = to.split(['.', '@', ' ']).next().unwrap_or("").to_owned();
+    if to.is_empty() {
+        conn.draw(std::slice::from_ref(&text.mail_no_user)).await?;
+        let _ = conn.read_byte().await?;
+        return Ok(());
+    }
+    let title = ryst_mail::reply_title(&ryst_board::title_of(&mail.header));
+    let quoted = ryst_mail::quote_block(&ryst_board::author_of(&mail.header), &mail.body, 5);
+
+    conn.draw(&[format!("{} ({})", text.post_title, title)])
+        .await?;
+    let Some(line) = conn.read_line(true).await? else {
+        return Ok(());
+    };
+    let typed = String::from_utf8_lossy(&trim(&line)).into_owned();
+    // 用户没改标题就用默认的 `Re: ...`。
+    let title = if typed.trim().is_empty() {
+        title
+    } else {
+        typed.trim().to_owned()
+    };
+
+    conn.draw(std::slice::from_ref(&text.post_body)).await?;
+    let mut body = String::new();
+    loop {
+        let Some(line) = conn.read_line(true).await? else {
+            return Ok(());
+        };
+        let line = String::from_utf8_lossy(&line).into_owned();
+        let line = line.trim_end_matches('\r');
+        if line.trim() == "." {
+            break;
+        }
+        body.push_str(line);
+        body.push('\n');
+    }
+    let body = format!("{body}{quoted}");
+
+    let mailbox = ryst_mail::Mailbox::new(site.root(), &to);
+    let message = match mailbox.send(&user.userid, &user.nick, &title, &body, &info.name, false) {
+        Ok(filetime) => {
+            if let Err(error) = ryst_mail::bump_mailsize(site.root(), &to, body.len() as u32) {
+                eprintln!("ryst: 更新 mailsize 失败：{error}");
+            }
+            let own = ryst_mail::Mailbox::new(site.root(), &user.userid);
+            if let Err(error) = own.mark_replied(&mail.header) {
+                eprintln!("ryst: 标记已回信失败：{error}");
+            }
+            text.fill(
+                &text.mail_sent,
+                &[("user", &to), ("filetime", &filetime.to_string())],
+            )
+        }
+        Err(error) => text.fill(&text.mail_send_failed, &[("error", &error.to_string())]),
+    };
+    conn.draw(&[message, text.enter_hint.clone()]).await?;
+    let _ = conn.read_byte().await?;
+    Ok(())
 }
 
 /// 写信：收信人 → 标题 → 多行正文（单独一行 `.` 结束）。

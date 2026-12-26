@@ -30,7 +30,7 @@
 use std::path::{Path, PathBuf};
 
 use ryst_records::RecordError;
-use ryst_records::article::{self, ArticleHeader, BoardDir, FH_SYSMAIL};
+use ryst_records::article::{self, ArticleHeader, BoardDir, FH_READ, FH_REPLIED, FH_SYSMAIL};
 use ryst_records::passwd::PasswdFile;
 use ryst_records::sizebyte::numbyte;
 
@@ -242,6 +242,59 @@ impl Mailbox {
         Ok(filetime)
     }
 
+    /// 标记为已读并写回索引（`mail.c:706`：读信后 `accessed |= FH_READ`）。
+    pub fn mark_read(&self, header: &ArticleHeader) -> Result<(), RecordError> {
+        self.mark(header, FH_READ)
+    }
+
+    /// 标记为已回信（`mail.c:770`：`accessed |= FH_REPLIED`）。
+    pub fn mark_replied(&self, header: &ArticleHeader) -> Result<(), RecordError> {
+        self.mark(header, FH_REPLIED)
+    }
+
+    fn mark(&self, header: &ArticleHeader, bit: u32) -> Result<(), RecordError> {
+        let mut index = self.index()?;
+        let Some(slot) = index.find_by_filetime(header.filetime) else {
+            return Ok(());
+        };
+        let mut record = index.get(slot)?;
+        if record.accessed & bit == bit {
+            return Ok(());
+        }
+        record.accessed |= bit;
+        index.update_record(slot, &record)
+    }
+
+    /// 删掉一封信：记录物理移除 + 正文文件删除 + `mailsize` 扣减。
+    ///
+    /// `mail.c` 的 `mail_del()` 走 `delete_dir_callback`（`memmove` + `ftruncate`）
+    /// 再 `deltree()` 删文件，容量按 `bytenum(sizebyte)/1024` 减。
+    pub fn delete(&self, header: &ArticleHeader) -> Result<bool, RecordError> {
+        let mut index = self.index()?;
+        let removed = index.remove_by_filetime(header.filetime)?;
+        if !removed {
+            return Ok(false);
+        }
+        let path = self.body_path(header.filetime);
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(source) => {
+                return Err(RecordError::Io {
+                    path: path.display().to_string(),
+                    source,
+                });
+            }
+        }
+        // 容量扣减失败不算删信失败（信已经没了），由调用方记日志。
+        let _ = reduce_mailsize(
+            &self.root,
+            &self.userid,
+            ryst_records::sizebyte::bytenum(header.sizebyte),
+        );
+        Ok(true)
+    }
+
     /// 记录一条已经存在的信件（转寄/链接投递用，M3）。
     pub fn append_record(&self, record: &ArticleHeader) -> Result<(), RecordError> {
         self.ensure_dir()?;
@@ -253,13 +306,17 @@ impl Mailbox {
     }
 }
 
-/// 未读信数：`mailsize` 之外 YTHT 另有“未读”标记（`accessed & FH_READ`），
-/// 这里按“索引里有、且没有被读过的标记”粗算——目前等于信件总数，`ryst` 读到一封
-/// 就置位并写回由 M2 后续的阅读器负责（见 ROADMAP）。
+/// 未读信数：索引里没有 `FH_READ` 的记录条数（`mail.c:638` 同款判断）。
 #[must_use]
 pub fn unread_count(root: &Path, userid: &str) -> usize {
     let box_ = Mailbox::new(root, userid);
-    box_.index().map(|index| index.len()).unwrap_or(0)
+    let Ok(index) = box_.index() else {
+        return 0;
+    };
+    (0..index.len())
+        .filter_map(|slot| index.get(slot).ok())
+        .filter(|header| header.filetime != 0 && header.accessed & FH_READ == 0)
+        .count()
 }
 
 /// 给信箱记上“用了多少 KB”（`update_mailsize_up`）：`userec.mailsize` 是 i16，
@@ -285,6 +342,65 @@ pub fn bump_mailsize(root: &Path, userid: &str, size_bytes: u32) -> Result<i16, 
     file.set(index, &record)?;
     file.save()?;
     Ok(record.mailsize)
+}
+
+/// `update_mailsize_down()`：按字节约算 KB 扣减，扣到 0 为止。
+pub fn reduce_mailsize(root: &Path, userid: &str, size_bytes: u32) -> Result<i16, RecordError> {
+    let _lock = ryst_records::lock::PasswdLock::acquire(root)?;
+    let path = root.join(".PASSWDS");
+    let mut file = PasswdFile::open(&path)?;
+    let Some(index) = file.find(userid.as_bytes()) else {
+        return Err(RecordError::Io {
+            path: path.display().to_string(),
+            source: std::io::Error::new(std::io::ErrorKind::NotFound, "没有这个用户"),
+        });
+    };
+    let Some(mut record) = file.iter().nth(index) else {
+        return Err(RecordError::Io {
+            path: path.display().to_string(),
+            source: std::io::Error::new(std::io::ErrorKind::NotFound, "没有这个用户"),
+        });
+    };
+    let kb = i16::try_from(size_bytes / 1024).unwrap_or(i16::MAX).max(1);
+    record.mailsize = record.mailsize.saturating_sub(kb).max(0);
+    file.set(index, &record)?;
+    file.save()?;
+    Ok(record.mailsize)
+}
+
+/// 回信标题：已经是 `Re:` 开头就原样，否则加 `Re: `（`mail.c:752`）。
+#[must_use]
+pub fn reply_title(title: &str) -> String {
+    if title.len() >= 3 && title[..3].eq_ignore_ascii_case("Re:") {
+        title.to_owned()
+    } else {
+        format!("Re: {title}")
+    }
+}
+
+/// 引文块：`【 在 <who> 的来信中提到: 】` + 原文正文（跳过信头三行与空行）。
+///
+/// 抬头取自 `bbs.c:1458` 的 `fprintf(outf, "\n【 在 %-.55s 的来信中提到: 】\n", quser)`；
+/// 每行前缀 `: ` 对应 `quote_mode == 'A'`。`max_lines` 限制引用长度，超出的用
+/// `...` 截断，避免回信变成整封转发。
+#[must_use]
+pub fn quote_block(who: &str, body: &str, max_lines: usize) -> String {
+    let mut out = format!("\n【 在 {who} 的来信中提到: 】\n");
+    let mut lines = 0;
+    for line in body.split('\n').skip(4) {
+        if max_lines > 0 && lines >= max_lines {
+            out.push_str(": ...\n");
+            break;
+        }
+        if line.is_empty() {
+            continue;
+        }
+        out.push_str(": ");
+        out.push_str(line);
+        out.push('\n');
+        lines += 1;
+    }
+    out
 }
 
 fn now_secs() -> i64 {

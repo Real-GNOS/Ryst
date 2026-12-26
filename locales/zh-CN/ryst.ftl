@@ -58,9 +58,14 @@ reply-prefix = Re:
 mail-list-title = 信箱：{ $count } 封
 mail-list-empty = 信箱是空的。
 mail-list-hint = 数字读信，s 写信，q 返回
-mail-read-hint = 空格下一页，q 返回
+mail-read-hint = 空格下一页，r 回信，d 删信，q 返回
 mail-send-to = 收信人：
 mail-no-user = 没有这个用户：{ $user }
 mail-sent = 已寄给 { $user }，filetime={ $filetime }。
 mail-send-failed = 寄信失败：{ $error }
 mail-guest = 游客没有信箱。按任意键继续
+
+mail-list-title-unread = 信箱：{ $count } 封（未读 { $unread } 封）
+mail-ask-delete = 删除信件 [{ $title }]？（y 确认，其他键取消）
+mail-delete-failed = 删信失败：{ $error }
+mail-unread-line = { $count } 封未读信件

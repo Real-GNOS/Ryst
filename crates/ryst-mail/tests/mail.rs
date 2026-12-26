@@ -139,3 +139,60 @@ fn send_creates_mail_root() {
     mb.send("a", "甲", "t", "b", "Ryst", false).unwrap();
     assert!(Path::new(&root.join("mail/T/Test")).is_dir());
 }
+
+#[test]
+fn read_flag_round_trips_and_clears_unread() {
+    let root = site("read");
+    let mb = Mailbox::new(&root, "Test");
+    mb.send("a", "甲", "未读", "正文", "Ryst", false).unwrap();
+    assert_eq!(unread_count(&root, "Test"), 1);
+
+    let mail = mb.mails().unwrap().remove(0);
+    mb.mark_read(&mail.header).unwrap();
+    assert_eq!(unread_count(&root, "Test"), 0);
+
+    // 写回的是同一条记录，标题与 filetime 不变。
+    let again = mb.mails().unwrap().remove(0);
+    assert_eq!(again.header.filetime, mail.header.filetime);
+    assert_eq!(again.header.accessed & ryst_records::article::FH_READ, 1);
+}
+
+#[test]
+fn delete_removes_record_file_and_mailsize() {
+    let root = site("delete");
+    let mb = Mailbox::new(&root, "Test");
+    let filing = mb.send("a", "甲", "待删", "正文", "Ryst", false).unwrap();
+    let mail = mb.mails().unwrap().remove(0);
+    assert_eq!(bump_mailsize(&root, "Test", 4096).unwrap(), 4);
+    assert!(mb.delete(&mail.header).unwrap());
+    assert!(mb.mails().unwrap().is_empty());
+    assert!(!mb.dir().join(format!("M.{filing}.A")).exists());
+    assert_eq!(
+        PasswdFile::open(root.join(".PASSWDS"))
+            .unwrap()
+            .get(0)
+            .unwrap()
+            .mailsize,
+        3
+    );
+    // 再删一次：没有这条记录，返回 false，不报错。
+    assert!(!mb.delete(&mail.header).unwrap());
+}
+
+#[test]
+fn reply_title_and_quote_follow_ytht_format() {
+    assert_eq!(ryst_mail::reply_title("第一封信"), "Re: 第一封信");
+    assert_eq!(ryst_mail::reply_title("Re: 第一封信"), "Re: 第一封信");
+    assert_eq!(ryst_mail::reply_title("re: 小写也算"), "re: 小写也算");
+
+    let body = "寄信人: yin (应)\n标  题: 第一封信\n发信站: Ryst (Sat Dec 26 15:00:00 2026)\n\n第一行\n第二行\n";
+    let quote = ryst_mail::quote_block("yin", body, 5);
+    assert_eq!(quote, "\n【 在 yin 的来信中提到: 】\n: 第一行\n: 第二行\n");
+
+    // 超过上限就截断成一行 `: ...`
+    let long = "h\nh\nh\n\n1\n2\n3\n4\n5\n6\n";
+    assert_eq!(
+        ryst_mail::quote_block("yin", long, 2),
+        "\n【 在 yin 的来信中提到: 】\n: 1\n: 2\n: ...\n"
+    );
+}
