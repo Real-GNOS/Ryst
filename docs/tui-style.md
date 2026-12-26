@@ -74,7 +74,7 @@ telnet 最终是给人用的：屏幕上的每一列位置、每一个标记字�
 | 0 | `信箱：<n> 封（未读 <m> 封）`（Fluent `mail-list-title-unread`） |
 | 1 | `编号    发信者       日  期    标  题`（`ytht::mail_header()`） |
 | 2… | 每封一行（`ytht::MailRow`），新信在上 |
-| 末行 | `数字读信，s 写信，q 返回`（Fluent `mail-list-hint`） |
+| 末行 | `数字读信，s 写信，c 撤回，J 拣垃圾，q 返回`（Fluent `mail-list-hint`） |
 
 列定义（整行 78 cell）：
 
@@ -100,7 +100,7 @@ YTHT 表头尾部还有“当前信箱容量 k, 已用空间 k”，Ryst 未接�
 | 1… | 正文（GBK→UTF-8 解码后按 `wrap_cells` 折行） |
 | 末行 | `read-hint`（`空格下一页，r 回复，d 删除，E 修改，q 返回`） |
 
-信箱读信页同构，末行 `mail-read-hint`。
+信箱读信页同构，末行 `mail-read-hint`（`空格下一页，r 回信，f 转寄，d 删信，q 返回`）。
 
 ## 6. 与 YTHT 的有意差异（不是 bug，别“修”）
 

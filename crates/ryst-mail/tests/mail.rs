@@ -196,3 +196,105 @@ fn reply_title_and_quote_follow_ytht_format() {
         "\n【 在 yin 的来信中提到: 】\n: 1\n: 2\n: ...\n"
     );
 }
+
+/// 删信进 `mail/.junk`：`deltree()` 的 `mail/.junk/<X>:<userid>:M.<filetime>.A`。
+#[test]
+fn delete_moves_body_into_junk_instead_of_unlinking() {
+    let root = site("junk");
+    let mb = Mailbox::new(&root, "Test");
+    let filing = mb
+        .send("yin", "应", "会被删的信", "垃圾正文", "Ryst", false)
+        .unwrap();
+    let mail = mb.mails().unwrap().remove(0);
+
+    assert!(mb.delete(&mail.header).unwrap());
+    let junk = root.join("mail/.junk");
+    let names: Vec<String> = std::fs::read_dir(&junk)
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into_owned()))
+        .collect();
+    assert_eq!(names, vec![format!("T:Test:M.{filing}.A")]);
+    let raw = std::fs::read(junk.join(format!("T:Test:M.{filing}.A"))).unwrap();
+    assert!(ryst_mail::decode_gbk(&raw).contains("垃圾正文"));
+    // 原位置已经没了，索引也空了。
+    assert!(!mb.dir().join(format!("M.{filing}.A")).exists());
+    assert!(mb.mails().unwrap().is_empty());
+}
+
+/// 翻拣垃圾：重新投回信箱（新 filetime、新信头、正文是原信整份），垃圾文件消失。
+#[test]
+fn pick_junk_restores_mail_into_mailbox() {
+    let root = site("pick");
+    let mb = Mailbox::new(&root, "Test");
+    mb.send("yin", "应", "丢掉又捡回", "正文还在", "Ryst", false)
+        .unwrap();
+    let mail = mb.mails().unwrap().remove(0);
+    mb.delete(&mail.header).unwrap();
+    assert!(mb.mails().unwrap().is_empty());
+
+    assert_eq!(mb.pick_junk("Ryst").unwrap(), 1);
+    let restored = mb.mails().unwrap();
+    assert_eq!(restored.len(), 1);
+    assert_eq!(ryst_board::title_of(&restored[0].header), "丢掉又捡回");
+    assert_eq!(restored[0].header.real_author(), b"yin");
+    // 正文里能同时看到新信头与旧信头（整份搬过来的）。
+    assert!(
+        restored[0].body.contains("正文还在"),
+        "{}",
+        restored[0].body
+    );
+    assert_eq!(restored[0].body.matches("寄信人: ").count(), 2);
+    // 垃圾文件已经拿走了。
+    assert!(
+        std::fs::read_dir(root.join("mail/.junk"))
+            .unwrap()
+            .next()
+            .is_none()
+    );
+}
+
+/// 撤回：只对“自己寄出且对方未读”的信有效；备份进自己信箱，收信人那边只剩说明。
+#[test]
+fn recall_leaves_notice_and_backup() {
+    let root = site("recall");
+    let sender = Mailbox::new(&root, "yin");
+    let receiver = Mailbox::new(&root, "Test");
+    receiver
+        .send("yin", "应", "要撤回的信", "原正文", "Ryst", false)
+        .unwrap();
+    let target = receiver.mails().unwrap().remove(0);
+
+    // 收信人没读：可以撤回。
+    let candidates = receiver.recallable("yin").unwrap();
+    assert_eq!(candidates.len(), 1);
+
+    receiver
+        .recall(&target.header, "yin", &sender, "Ryst")
+        .unwrap();
+
+    // 收信人侧：头三行还在，正文换成撤回说明。
+    let after = receiver.read_text(&target.header).unwrap();
+    assert!(after.starts_with("寄信人: yin"), "{after}");
+    assert!(after.contains("本文已经于 "), "{after}");
+    assert!(after.contains(" 被 yin 撤回"), "{after}");
+    assert!(!after.contains("原正文"), "{after}");
+
+    // 寄信人侧：多了一封 `[系统]撤回的邮件备份`，正文是原信整份内容。
+    let backup = sender.mails().unwrap();
+    assert_eq!(backup.len(), 1);
+    assert!(
+        backup[0].body.contains("[系统]撤回的邮件备份"),
+        "{}",
+        backup[0].body
+    );
+    assert!(backup[0].body.contains("原正文"), "{}", backup[0].body);
+
+    // 已经读过就撤回不了。
+    receiver.mark_read(&target.header).unwrap();
+    assert!(receiver.recallable("yin").unwrap().is_empty());
+    assert!(
+        receiver
+            .recall(&target.header, "yin", &sender, "Ryst")
+            .is_err()
+    );
+}

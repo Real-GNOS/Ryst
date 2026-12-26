@@ -88,7 +88,13 @@ YTHT 最后一个上游提交是 2014 年前后的 2008-08-23 版快照，`lytsi
   - [x] 会话键位：读帖页 `d` 删帖（`y` 确认、作者自删进 `.JUNK`）/ `E` 改帖（回车保留原值、`.` 保留原正文），三语 Fluent 文案齐全
 - [x] `ryst-mail`：站内信件读、写、索引（`mail/<X>/<userid>/.DIR` + `M.<t>.A`，`寄信人/标  题/发信站` 三行头、`FH_SYSMAIL`、`mailsize` 累加）
 - [x] `ryst-mail`：回信（`Re: ` 标题 + `【 在 X 的来信中提到: 】` 引文）、删信（记录 `memmove`+`ftruncate`、正文删除、`mailsize` 扣减）、未读标记写回（`FH_READ`/`FH_REPLIED`）
-- [ ] `ryst-mail`：转寄、群发、撤回、垃圾箱（`mail/.junk`）
+- [x] `ryst-mail`：转寄、群发、撤回、垃圾箱（`mail/.junk`）
+  - 删信 = `deltree()` 式移入 `mail/.junk/<X>:<userid>:M.<filetime>.A`（重名 `+N`），不 unlink
+  - 转寄 `f`：`doforward()` 站内分支——标题 `[转寄] `，正文原信整份（含旧信头）
+  - 群发：收信人一行多人（空格/逗号/顿号），逐个投递并点名跳过的不存在用户
+  - 撤回 `c`：只撤“自己寄出且对方未读”，给自己留 `[系统]撤回的邮件备份`，收信人侧正文换成
+    `本文已经于 <ctime> 被 <userid> 撤回`
+  - 拣垃圾 `J`：`mail_rjunk()`——垃圾文件整份当正文投回信箱
 - [ ] `ryst-chat`：两人对聊、多人聊天室、传话、好友
 - [x] **TUI 版式对齐 YTHT 并锁定**：`docs/tui-style.md` 冻结列位置与标记字符，`ryst-tui::ytht` 实现，`style_is_locked` 用真服务整屏帧对 `tests/golden/*.txt` 逐字节比对（改版式不改规格 → 回滚）
 - [ ] 编辑器 `edit.c` 语义：光标移动、插入/删除、区块标记、粘贴、自动换行（cell 宽度）

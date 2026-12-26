@@ -112,6 +112,11 @@ impl Client {
         }
     }
 
+    /// 丢掉已经收到的内容：接下来只认新帧。
+    fn clear(&mut self) {
+        self.seen.clear();
+    }
+
     async fn send(&mut self, text: &str) {
         self.stream.write_all(text.as_bytes()).await.unwrap();
     }
@@ -753,4 +758,227 @@ async fn cannot_delete_or_edit_someone_elses_article() {
     client.expect("只能修改自己的文章").await;
     client.send("\r").await;
     client.expect("hello from article 1000").await;
+}
+
+/// 在 `.PASSWDS` 尾部追加一个用户（`abort()` 之外的测试要多一个人对聊）。
+fn add_user(bbshome: &Path, userid: &[u8], salt: i32, password: &str) {
+    let path = bbshome.join(".PASSWDS");
+    let mut bytes = std::fs::read(&path).unwrap();
+    bytes.resize(bytes.len() + 168, 0);
+    std::fs::write(&path, bytes).unwrap();
+    let mut passwd = PasswdFile::open(&path).unwrap();
+    let index = passwd.len() - 1;
+    let mut rec = UserRec {
+        userid: StrField::new(userid),
+        salt,
+        ..UserRec::default()
+    };
+    rec.passwd = hash_password(salt, password.as_bytes());
+    passwd.set(index, &rec).unwrap();
+    passwd.save().unwrap();
+}
+
+/// 站内转寄：标题加 `[转寄] `，正文是原信整份内容（连原信头）。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn forward_mail_keeps_prefix_and_original_text() {
+    let dir = tempdir("forward");
+    let bbshome = fixture(&dir, 0x1122_3344, false);
+    let (addr, listener) = start(&dir, bbshome.clone()).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut client = Client::connect(addr).await;
+    client.expect("测试站").await;
+    client.send("\r").await;
+    client.login("test", "secret").await;
+    client.expect("版面列表").await;
+    client.send("m\r").await;
+    client.expect("信箱").await;
+    client.send("s\r").await;
+    client.expect("收信人").await;
+    client.send("test\r").await;
+    client.expect("标题").await;
+    client.send("原信\r").await;
+    client.expect("正文").await;
+    client.send("原始的正文\r.\r").await;
+    client.expect("已寄给 test").await;
+    client.send("\r").await;
+    client.expect("信箱：1 封").await;
+    client.send("1\r").await;
+    client.expect("原始的正文").await;
+
+    client.send("f").await;
+    client.expect("转寄给").await;
+    client.send("test\r").await;
+    client.expect("已转寄给 test").await;
+    client.send("\r").await;
+    client.expect("信箱：2 封").await;
+
+    let mails = ryst_mail::Mailbox::new(&bbshome, "test").mails().unwrap();
+    let forwarded = &mails[1];
+    assert_eq!(ryst_board::title_of(&forwarded.header), "[转寄] 原信");
+    // 正文里旧信头还在（`doforward()` 是把整份文件搬过去）。
+    assert!(forwarded.body.contains("原始的正文"), "{}", forwarded.body);
+    assert!(
+        forwarded.body.matches("寄信人: ").count() >= 2,
+        "{}",
+        forwarded.body
+    );
+}
+
+/// 群发：一行多个收信人，每人一封；不存在的收信人被跳过并点名。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn group_send_reaches_every_valid_recipient() {
+    let dir = tempdir("group");
+    let bbshome = fixture(&dir, 0x1122_3344, false);
+    add_user(&bbshome, b"other", 7, "secret");
+
+    let (addr, listener) = start(&dir, bbshome.clone()).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut client = Client::connect(addr).await;
+    client.expect("测试站").await;
+    client.send("\r").await;
+    client.login("test", "secret").await;
+    client.expect("版面列表").await;
+    client.send("m\r").await;
+    client.expect("信箱").await;
+    client.send("s\r").await;
+    client.expect("收信人").await;
+    client.send("test other nosuch\r").await;
+    client.expect("标题").await;
+    client.send("群发信\r").await;
+    client.expect("正文").await;
+    client.send("大家好\r.\r").await;
+    client.expect("已寄给 2 人").await;
+    client.expect("跳过不存在的收信人：nosuch").await;
+
+    for who in ["test", "other"] {
+        let mails = ryst_mail::Mailbox::new(&bbshome, who).mails().unwrap();
+        assert_eq!(mails.len(), 1, "{who}");
+        assert_eq!(ryst_board::title_of(&mails[0].header), "群发信");
+    }
+}
+
+/// 撤回：自己寄出、对方未读 → 收信人那封只剩撤回说明，自己信箱多一封备份。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn recall_replaces_body_with_notice_and_keeps_backup() {
+    let dir = tempdir("recall");
+    let bbshome = fixture(&dir, 0x1122_3344, false);
+    add_user(&bbshome, b"other", 7, "secret");
+
+    let (addr, listener) = start(&dir, bbshome.clone()).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    // test 寄给 other，不读，就地撤回。
+    let mut client = Client::connect(addr).await;
+    client.expect("测试站").await;
+    client.send("\r").await;
+    client.login("test", "secret").await;
+    client.expect("版面列表").await;
+    client.send("m\r").await;
+    client.expect("信箱").await;
+    client.send("s\r").await;
+    client.expect("收信人").await;
+    client.send("other\r").await;
+    client.expect("标题").await;
+    client.send("等一下就被撤\r").await;
+    client.expect("正文").await;
+    client.send("这行会被撤掉\r.\r").await;
+    client.expect("已寄给 other").await;
+    client.send("\r").await;
+    client.expect("信箱是空的").await;
+
+    client.send("c\r").await;
+    client.expect("撤回给谁的信件").await;
+    client.send("other\r").await;
+    client.expect("您要撤回邮件<等一下就被撤>").await;
+    client.send("y").await;
+    client.expect("已撤回 1 封").await;
+
+    // 收信人侧：正文换成撤回说明，原正文不见了；记录还在。
+    let box_ = ryst_mail::Mailbox::new(&bbshome, "other");
+    let mails = box_.mails().unwrap();
+    assert_eq!(mails.len(), 1);
+    assert!(mails[0].body.contains("本文已经于 "), "{}", mails[0].body);
+    assert!(mails[0].body.contains(" 被 test 撤回"), "{}", mails[0].body);
+    assert!(!mails[0].body.contains("这行会被撤掉"), "{}", mails[0].body);
+
+    // 寄信人侧：多一封 `[系统]撤回的邮件备份`。
+    let mine = ryst_mail::Mailbox::new(&bbshome, "test").mails().unwrap();
+    assert!(
+        mine.iter()
+            .any(|mail| mail.body.contains("[系统]撤回的邮件备份")
+                && mail.body.contains("这行会被撤掉")),
+        "备份里应有原正文"
+    );
+}
+
+/// 删信进垃圾箱，`J` 再拣回来。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn delete_moves_to_junk_and_j_key_picks_it_back() {
+    let dir = tempdir("junkkey");
+    let bbshome = fixture(&dir, 0x1122_3344, false);
+    let (addr, listener) = start(&dir, bbshome.clone()).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut client = Client::connect(addr).await;
+    client.expect("测试站").await;
+    client.send("\r").await;
+    client.login("test", "secret").await;
+    client.expect("版面列表").await;
+    client.send("m\r").await;
+    client.expect("信箱").await;
+    client.send("s\r").await;
+    client.expect("收信人").await;
+    client.send("test\r").await;
+    client.expect("标题").await;
+    client.send("丢了又捡\r").await;
+    client.expect("正文").await;
+    client.send("正文还在\r.\r").await;
+    client.expect("已寄给 test").await;
+    client.send("\r").await;
+    client.expect("信箱：1 封").await;
+
+    // 清掉开始时的空信箱帧，后面 `信箱是空的` 必须来自删信之后。
+    client.clear();
+    client.send("1\r").await;
+    client.expect("正文还在").await;
+    client.send("d").await;
+    client.expect("删除信件 [丢了又捡]").await;
+    client.send("y").await;
+    client.expect("信箱是空的").await;
+
+    // 垃圾文件按 `deltree()` 的命名躺在 `mail/.junk`。
+    let junk: Vec<String> = std::fs::read_dir(bbshome.join("mail/.junk"))
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into_owned()))
+        .collect();
+    assert_eq!(junk.len(), 1);
+    assert!(junk[0].starts_with("T:test:M."), "{junk:?}");
+
+    client.send("J\r").await;
+    client.expect("拣了 1 封垃圾回来").await;
+    client.send("\r").await;
+    client.expect("信箱：1 封").await;
+    client.expect("丢了又捡").await;
 }

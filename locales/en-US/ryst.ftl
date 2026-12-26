@@ -70,9 +70,9 @@ reply-prefix = Re:
 
 mail-list-title = Mailbox: { $count } message(s)
 mail-list-empty = Your mailbox is empty.
-mail-list-hint = number = read, s = send, q = back
-mail-read-hint = Space = next page, r = reply, d = delete, q = back
-mail-send-to = To:
+mail-list-hint = number = read, s = send, c = recall, J = pick junk, q = back
+mail-read-hint = Space = next page, r = reply, f = forward, d = delete, q = back
+mail-send-to = To (several recipients separated by space or comma):
 mail-no-user = No such user: { $user }
 mail-sent = Sent to { $user }, filetime={ $filetime }.
 mail-send-failed = Send failed: { $error }
@@ -82,3 +82,15 @@ mail-list-title-unread = Mailbox: { $count } message(s), { $unread } unread
 mail-ask-delete = Delete mail [{ $title }]? (y = yes, any other key cancels)
 mail-delete-failed = Delete failed: { $error }
 mail-unread-line = { $count } unread mail(s)
+mail-sent-many = Sent to { $count } recipients.
+mail-send-skip = Skipped unknown recipients: { $users }
+mail-forward-to = Forward to:
+mail-forwarded = Forwarded to { $user }.
+mail-forward-failed = Forward failed: { $error }
+mail-recall-to = Recall mail sent to:
+mail-recall-none = No mail that can be recalled.
+mail-recall-ask = Recall mail <{ $title }>? (y to confirm)
+mail-recalled = Recalled { $count } messages.
+mail-recall-failed = Recall failed: { $error }
+mail-junk-none = Nothing to pick from the junk pile.
+mail-junk-picked = Picked { $count } messages back from junk.

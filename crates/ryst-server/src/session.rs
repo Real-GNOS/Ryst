@@ -88,6 +88,30 @@ pub struct SessionText {
     pub article_edit_failed: String,
     /// 不是作者，不能改。
     pub article_edit_denied: String,
+    /// 转寄收信人提示。
+    pub mail_forward_to: String,
+    /// 转寄成功，`{user}`。
+    pub mail_forwarded: String,
+    /// 转寄失败，`{error}`。
+    pub mail_forward_failed: String,
+    /// 撤回：问撤给谁。
+    pub mail_recall_to: String,
+    /// 没有可撤回的信。
+    pub mail_recall_none: String,
+    /// 撤回确认，`{title}`。
+    pub mail_recall_ask: String,
+    /// 撤回结果，`{count}`。
+    pub mail_recalled: String,
+    /// 撤回失败，`{error}`。
+    pub mail_recall_failed: String,
+    /// 群里没有垃圾。
+    pub mail_junk_none: String,
+    /// 拣回垃圾的封数，`{count}`。
+    pub mail_junk_picked: String,
+    /// 群发成功，`{count}`。
+    pub mail_sent_many: String,
+    /// 群发时跳过的收信人，`{users}`。
+    pub mail_send_skip: String,
     /// 站点数据错误模板，`{error}`。
     pub site_error: String,
     /// “按任意键继续”。
@@ -168,6 +192,18 @@ impl SessionText {
             article_edited: i18n.text("article-edited", None),
             article_edit_failed: i18n.text("article-edit-failed", Some(&placeholder("error"))),
             article_edit_denied: i18n.text("article-edit-denied", None),
+            mail_forward_to: i18n.text("mail-forward-to", None),
+            mail_forwarded: i18n.text("mail-forwarded", Some(&placeholder("user"))),
+            mail_forward_failed: i18n.text("mail-forward-failed", Some(&placeholder("error"))),
+            mail_recall_to: i18n.text("mail-recall-to", None),
+            mail_recall_none: i18n.text("mail-recall-none", None),
+            mail_recall_ask: i18n.text("mail-recall-ask", Some(&placeholder("title"))),
+            mail_recalled: i18n.text("mail-recalled", Some(&placeholder("count"))),
+            mail_recall_failed: i18n.text("mail-recall-failed", Some(&placeholder("error"))),
+            mail_junk_none: i18n.text("mail-junk-none", None),
+            mail_junk_picked: i18n.text("mail-junk-picked", Some(&placeholder("count"))),
+            mail_sent_many: i18n.text("mail-sent-many", Some(&placeholder("count"))),
+            mail_send_skip: i18n.text("mail-send-skip", Some(&placeholder("users"))),
             site_error: i18n.text("site-error", Some(&placeholder("error"))),
             enter_hint: i18n.text("enter-hint", None),
             goodbye: i18n.text("session-goodbye", Some(&placeholder("user"))),
@@ -222,6 +258,7 @@ fn placeholder(name: &'static str) -> fluent_bundle::FluentArgs<'static> {
         "error" => "{error}",
         "filetime" => "{filetime}",
         "title" => "{title}",
+        "users" => "{users}",
         "board" => "{board}",
         _ => "{value}",
     };
@@ -944,6 +981,22 @@ where
             compose_and_send(conn, site, text, user, info).await?;
             continue;
         }
+        if entry.eq_ignore_ascii_case("c") {
+            recall_mails(conn, site, text, user, info).await?;
+            continue;
+        }
+        if entry == "J" || entry == "j" {
+            // `Ctrl+E` 翻拣垃圾：把 `mail/.junk` 里自己的信投回信箱。
+            let picked = mailbox.pick_junk(&info.name).unwrap_or(0);
+            let message = if picked == 0 {
+                text.mail_junk_none.clone()
+            } else {
+                text.fill(&text.mail_junk_picked, &[("count", &picked.to_string())])
+            };
+            conn.draw(&[message, text.enter_hint.clone()]).await?;
+            let _ = conn.read_byte().await?;
+            continue;
+        }
         if entry.is_empty() {
             page = (page + 1) % pages;
             continue;
@@ -966,7 +1019,7 @@ where
         if let Err(error) = mailbox.mark_read(&mail.header) {
             eprintln!("ryst: 标记已读失败：{error}");
         }
-        let key = page_body(conn, &header, &mail.body, &text.mail_read_hint, b"dDrR").await?;
+        let key = page_body(conn, &header, &mail.body, &text.mail_read_hint, b"dfrR").await?;
         match key {
             Some(b'd' | b'D') => {
                 let question = text.fill(
@@ -993,6 +1046,9 @@ where
             }
             Some(b'r' | b'R') => {
                 reply_mail(conn, site, text, user, info, mail).await?;
+            }
+            Some(b'f' | b'F') => {
+                forward_mail(conn, site, text, user, info, &mail.header, &mailbox).await?;
             }
             _ => {}
         }
@@ -1088,8 +1144,16 @@ where
     let Some(line) = conn.read_line(true).await? else {
         return Ok(());
     };
-    let to = String::from_utf8_lossy(&trim(&line)).into_owned();
-    let to = to.trim().to_owned();
+    let raw = String::from_utf8_lossy(&trim(&line)).into_owned();
+    // 群发：收信人之间用空格/逗号/顿号分隔（YTHT 的群发是单独的名单界面，这里用
+    // 一行多收信人代替，语义一样：每人一封独立信件）。
+    let mut recipients: Vec<String> = raw
+        .split([' ', '\t', ',', '，', '、'])
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(str::to_owned)
+        .collect();
+    recipients.dedup();
     // 收信人必须存在：YTHT 在投递前 `getuser()` 查过。
     let passwd = match ryst_records::passwd::PasswdFile::open(site.root().join(".PASSWDS")) {
         Ok(passwd) => passwd,
@@ -1100,8 +1164,22 @@ where
             return Ok(());
         }
     };
-    if to.is_empty() || passwd.find(to.as_bytes()).is_none() {
-        let message = text.fill(&text.mail_no_user, &[("user", &to)]);
+    let mut skipped: Vec<String> = Vec::new();
+    let mut targets: Vec<String> = Vec::new();
+    for to in recipients {
+        if passwd.find(to.as_bytes()).is_some() {
+            targets.push(to);
+        } else {
+            skipped.push(to);
+        }
+    }
+    if targets.is_empty() {
+        let who = if skipped.is_empty() {
+            String::new()
+        } else {
+            skipped.join("、")
+        };
+        let message = text.fill(&text.mail_no_user, &[("user", &who)]);
         conn.draw(&[message, text.enter_hint.clone()]).await?;
         let _ = conn.read_byte().await?;
         return Ok(());
@@ -1131,30 +1209,199 @@ where
         body.push('\n');
     }
 
-    let mailbox = ryst_mail::Mailbox::new(site.root(), &to);
-    let (message, created) =
-        match mailbox.send(&user.userid, &user.nick, &title, &body, &info.name, false) {
-            Ok(filetime) => {
-                // 收信人的 `mailsize` 加上这封信（`update_mailsize_up()`）。
-                let size = u32::try_from(body.len()).unwrap_or(u32::MAX);
-                if let Err(error) = ryst_mail::bump_mailsize(site.root(), &to, size) {
-                    eprintln!("ryst: 更新 mailsize 失败：{error}");
-                }
-                (
-                    text.fill(
-                        &text.mail_sent,
-                        &[("user", &to), ("filetime", &filetime.to_string())],
-                    ),
-                    Some(()),
-                )
+    let mut messages = Vec::new();
+    if targets.len() == 1 {
+        let to = &targets[0];
+        match deliver_mail(site, text, user, info, to, &title, &body) {
+            Ok(message) => messages.push(message),
+            Err(message) => messages.push(message),
+        }
+    } else {
+        let mut sent = 0usize;
+        for to in &targets {
+            match deliver_mail(site, text, user, info, to, &title, &body) {
+                Ok(_) => sent += 1,
+                Err(message) => messages.push(message),
             }
-            Err(error) => (
-                text.fill(&text.mail_send_failed, &[("error", &error.to_string())]),
-                None,
-            ),
-        };
-    let _ = created;
+        }
+        messages.push(text.fill(&text.mail_sent_many, &[("count", &sent.to_string())]));
+    }
+    if !skipped.is_empty() {
+        messages.push(text.fill(&text.mail_send_skip, &[("users", &skipped.join("、"))]));
+    }
+    messages.push(text.enter_hint.clone());
+    conn.draw(&messages).await?;
+    let _ = conn.read_byte().await?;
+    Ok(())
+}
+
+/// 投递一封信并更新收信人的 `mailsize`；成功返回回执文案，失败返回错误文案。
+fn deliver_mail(
+    site: &Site,
+    text: &SessionText,
+    user: &SessionUser,
+    info: &SiteInfo,
+    to: &str,
+    title: &str,
+    body: &str,
+) -> Result<String, String> {
+    let mailbox = ryst_mail::Mailbox::new(site.root(), to);
+    match mailbox.send(&user.userid, &user.nick, title, body, &info.name, false) {
+        Ok(filetime) => {
+            // 收信人的 `mailsize` 加上这封信（`update_mailsize_up()`）。
+            let size = u32::try_from(body.len()).unwrap_or(u32::MAX);
+            if let Err(error) = ryst_mail::bump_mailsize(site.root(), to, size) {
+                eprintln!("ryst: 更新 mailsize 失败：{error}");
+            }
+            Ok(text.fill(
+                &text.mail_sent,
+                &[("user", to), ("filetime", &filetime.to_string())],
+            ))
+        }
+        Err(error) => Err(text.fill(&text.mail_send_failed, &[("error", &error.to_string())])),
+    }
+}
+
+/// 转寄（站内）：`doforward()` 的“地址里没有 `@`/`.`”分支——标题加 `[转寄] ` 前缀，
+/// 正文是原信整份内容（连原信头一起搬），投给站内收信人。
+async fn forward_mail<S>(
+    conn: &mut Conn<S>,
+    site: &Site,
+    text: &SessionText,
+    user: &SessionUser,
+    info: &SiteInfo,
+    header: &ryst_records::article::ArticleHeader,
+    mailbox: &ryst_mail::Mailbox,
+) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    conn.draw(std::slice::from_ref(&text.mail_forward_to))
+        .await?;
+    let Some(line) = conn.read_line(true).await? else {
+        return Ok(());
+    };
+    let to = String::from_utf8_lossy(&trim(&line)).trim().to_owned();
+    if to.is_empty() {
+        return Ok(());
+    }
+    let exists = ryst_records::passwd::PasswdFile::open(site.root().join(".PASSWDS"))
+        .map(|passwd| passwd.find(to.as_bytes()).is_some())
+        .unwrap_or(false);
+    if !exists {
+        let message = text.fill(&text.mail_no_user, &[("user", &to)]);
+        conn.draw(&[message, text.enter_hint.clone()]).await?;
+        let _ = conn.read_byte().await?;
+        return Ok(());
+    }
+    let original = match mailbox.read_bytes(header) {
+        Ok(bytes) => ryst_mail::decode_gbk(&bytes),
+        Err(error) => {
+            let message = text.fill(&text.mail_forward_failed, &[("error", &error.to_string())]);
+            conn.draw(&[message, text.enter_hint.clone()]).await?;
+            let _ = conn.read_byte().await?;
+            return Ok(());
+        }
+    };
+    let title = format!("[转寄] {}", ryst_board::title_of(header));
+    // 标题超 59 字节会被 `send()` 拒绝；截到标题上限（按 GBK 字节算，留 `[转寄] ` 余量）。
+    let title = truncate_gbk(&title, 59);
+    let message = match deliver_mail(site, text, user, info, &to, &title, &original) {
+        Ok(_) => text.fill(&text.mail_forwarded, &[("user", &to)]),
+        Err(message) => message,
+    };
     conn.draw(&[message, text.enter_hint.clone()]).await?;
+    let _ = conn.read_byte().await?;
+    Ok(())
+}
+
+/// 按站点编码（GBK）字节上限截断，落在字符边界上。
+fn truncate_gbk(text: &str, max_bytes: usize) -> String {
+    let mut out = String::new();
+    let mut used = 0usize;
+    for ch in text.chars() {
+        let width = ryst_mail::encode_gbk(&ch.to_string())
+            .map(|bytes| bytes.len())
+            .unwrap_or(1);
+        if used + width > max_bytes {
+            break;
+        }
+        used += width;
+        out.push(ch);
+    }
+    out
+}
+
+/// 撤回（`mail.c m_cancel()`）：问撤给谁 → 列出“自己寄出且对方未读”的信 → 逐封确认。
+async fn recall_mails<S>(
+    conn: &mut Conn<S>,
+    site: &Site,
+    text: &SessionText,
+    user: &SessionUser,
+    info: &SiteInfo,
+) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    conn.draw(std::slice::from_ref(&text.mail_recall_to))
+        .await?;
+    let Some(line) = conn.read_line(true).await? else {
+        return Ok(());
+    };
+    let to = String::from_utf8_lossy(&trim(&line)).trim().to_owned();
+    if to.is_empty() {
+        return Ok(());
+    }
+    let exists = ryst_records::passwd::PasswdFile::open(site.root().join(".PASSWDS"))
+        .map(|passwd| passwd.find(to.as_bytes()).is_some())
+        .unwrap_or(false);
+    if !exists {
+        let message = text.fill(&text.mail_no_user, &[("user", &to)]);
+        conn.draw(&[message, text.enter_hint.clone()]).await?;
+        let _ = conn.read_byte().await?;
+        return Ok(());
+    }
+    let target = ryst_mail::Mailbox::new(site.root(), &to);
+    let candidates = match target.recallable(&user.userid) {
+        Ok(candidates) => candidates,
+        Err(error) => {
+            let message = text.fill(&text.mail_recall_failed, &[("error", &error.to_string())]);
+            conn.draw(&[message, text.enter_hint.clone()]).await?;
+            let _ = conn.read_byte().await?;
+            return Ok(());
+        }
+    };
+    if candidates.is_empty() {
+        conn.draw(&[text.mail_recall_none.clone(), text.enter_hint.clone()])
+            .await?;
+        let _ = conn.read_byte().await?;
+        return Ok(());
+    }
+    let mine = ryst_mail::Mailbox::new(site.root(), &user.userid);
+    let mut done = 0usize;
+    let mut messages = Vec::new();
+    for header in candidates {
+        let ask = text.fill(
+            &text.mail_recall_ask,
+            &[("title", &ryst_board::title_of(&header))],
+        );
+        conn.draw(&[ask]).await?;
+        let Some(answer) = conn.read_byte().await? else {
+            return Ok(());
+        };
+        if answer != b'y' && answer != b'Y' {
+            continue;
+        }
+        match target.recall(&header, &user.userid, &mine, &info.name) {
+            Ok(()) => done += 1,
+            Err(error) => {
+                messages.push(text.fill(&text.mail_recall_failed, &[("error", &error.to_string())]))
+            }
+        }
+    }
+    messages.push(text.fill(&text.mail_recalled, &[("count", &done.to_string())]));
+    messages.push(text.enter_hint.clone());
+    conn.draw(&messages).await?;
     let _ = conn.read_byte().await?;
     Ok(())
 }

@@ -181,6 +181,17 @@ impl Mailbox {
             text.push(b'\n');
         }
 
+        self.deliver(&text, &title_bytes, from, sysmail)
+    }
+
+    /// 只做落盘：`text` 已经是整份信件字节（含头三行），`title_bytes` 是站点编码的标题。
+    fn deliver(
+        &self,
+        text: &[u8],
+        title_bytes: &[u8],
+        from: &str,
+        sysmail: bool,
+    ) -> Result<i32, RecordError> {
         let dir = self.dir();
         let index_path = dir.join(".DIR");
         let existing = if index_path.exists() {
@@ -201,7 +212,7 @@ impl Mailbox {
                 {
                     Ok(mut file) => {
                         use std::io::Write;
-                        file.write_all(&text).map_err(|source| RecordError::Io {
+                        file.write_all(text).map_err(|source| RecordError::Io {
                             path: path.display().to_string(),
                             source,
                         })?;
@@ -226,7 +237,7 @@ impl Mailbox {
             filetime,
             ..ArticleHeader::default()
         };
-        record.title[..title_bytes.len()].copy_from_slice(&title_bytes);
+        record.title[..title_bytes.len()].copy_from_slice(title_bytes);
         // 信件记录同样 `fh_setowner()`：只留 userid，截断到 `.`/`@`/空格。
         let owner = encode_gbk(from)?;
         let cut = owner
@@ -265,10 +276,14 @@ impl Mailbox {
         index.update_record(slot, &record)
     }
 
-    /// 删掉一封信：记录物理移除 + 正文文件删除 + `mailsize` 扣减。
+    /// 删掉一封信：记录物理移除 + 正文移进 `mail/.junk` + `mailsize` 扣减。
     ///
     /// `mail.c` 的 `mail_del()` 走 `delete_dir_callback`（`memmove` + `ftruncate`）
-    /// 再 `deltree()` 删文件，容量按 `bytenum(sizebyte)/1024` 减。
+    /// 再 `deltree()`。`deltree()` **不真删**：它把文件 rename 到
+    /// `<bbshome>/mail/.junk/<相对路径>`，相对路径里的 `/` 被 `normalize()` 换成 `:`
+    /// （`ythtlib/strop.c`），所以落点是 `mail/.junk/T:test:M.123.A`。重名时追加
+    /// `+0`、`+1`……（`deltree()` 的 1000 次重试）。`Ctrl+E` 翻拣垃圾就是把这个目录里
+    /// 自己的信重新投回信箱。
     pub fn delete(&self, header: &ArticleHeader) -> Result<bool, RecordError> {
         let mut index = self.index()?;
         let removed = index.remove_by_filetime(header.filetime)?;
@@ -276,7 +291,10 @@ impl Mailbox {
             return Ok(false);
         }
         let path = self.body_path(header.filetime);
-        match std::fs::remove_file(&path) {
+        match std::fs::rename(
+            &path,
+            unique_path(&junk_path(&self.root, &self.userid, header.filetime))?,
+        ) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(source) => {
@@ -295,6 +313,131 @@ impl Mailbox {
         Ok(true)
     }
 
+    /// 翻拣垃圾：把 `mail/.junk` 里属于本信箱的信重新投回信箱（`mail.c mail_rjunk()`）。
+    ///
+    /// 原信正文（含旧头三行）整份成为新信的正文，新信头用垃圾文件里记的标题与寄信人，
+    /// 和 `system_mail_file()` 一致。拣回来的垃圾文件随即删除。返回拣回的封数。
+    pub fn pick_junk(&self, site_name: &str) -> Result<usize, RecordError> {
+        let junk = self.root.join("mail").join(".junk");
+        let prefix = format!("{}:{}:", mytoupper(&self.userid), self.userid);
+        let entries = match std::fs::read_dir(&junk) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(source) => {
+                return Err(RecordError::Io {
+                    path: junk.display().to_string(),
+                    source,
+                });
+            }
+        };
+        let mut picked = 0usize;
+        for entry in entries {
+            let entry = entry.map_err(|source| RecordError::Io {
+                path: junk.display().to_string(),
+                source,
+            })?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.starts_with(&prefix) || !name[prefix.len()..].starts_with("M.") {
+                continue;
+            }
+            let path = entry.path();
+            let bytes = std::fs::read(&path).map_err(|source| RecordError::Io {
+                path: path.display().to_string(),
+                source,
+            })?;
+            let (sender, title) = header_fields(&bytes);
+            // `system_mail_file()` 是把整份垃圾文件当正文塞进新信的（连旧信头一起），
+            // 所以这里 body 用整个 `bytes`，不要只取旧正文。
+            let text = render_bytes(&sender, "", &title, &bytes, site_name);
+            if self.deliver(&text, &title, &sender, false).is_err() {
+                continue;
+            }
+            let _ = std::fs::remove_file(&path);
+            picked += 1;
+        }
+        Ok(picked)
+    }
+
+    /// 我在这个信箱里**还能撤回**的信：寄信人是我、收信人还没读（`m_cancel_1()`：
+    /// `!strncmp(me, fh2owner(fh)) && !(fh->accessed & FH_READ)`）。
+    pub fn recallable(&self, me: &str) -> Result<Vec<ArticleHeader>, RecordError> {
+        let index = self.index()?;
+        Ok((0..index.len())
+            .filter_map(|slot| index.get(slot).ok())
+            .filter(|header| {
+                header.filetime != 0
+                    && header.accessed & FH_READ == 0
+                    && header.real_author() == me.as_bytes()
+            })
+            .collect())
+    }
+
+    /// 撤回一封信（`m_cancel()`）：先在自己的信箱里留一份
+    /// `[系统]撤回的邮件备份`，再把收信人那封的正文换成
+    /// `本文已经于 <ctime> 被 <me> 撤回`（头三行保留、后面整段截掉）。
+    pub fn recall(
+        &self,
+        header: &ArticleHeader,
+        me: &str,
+        backup: &Mailbox,
+        site_name: &str,
+    ) -> Result<(), RecordError> {
+        // 以磁盘上的记录为准：调用方手里的 header 可能是读信之前拷的旧值。
+        let index = self.index()?;
+        let Some(slot) = index.find_by_filetime(header.filetime) else {
+            return Err(RecordError::Io {
+                path: self.dir().display().to_string(),
+                source: std::io::Error::new(std::io::ErrorKind::NotFound, "这封信已经不在索引里"),
+            });
+        };
+        let header = &index.get(slot)?;
+        if header.accessed & FH_READ != 0 || header.real_author() != me.as_bytes() {
+            return Err(RecordError::Io {
+                path: self.dir().display().to_string(),
+                source: std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "只能撤回自己寄出且对方还没读的信",
+                ),
+            });
+        }
+        backup.ensure_dir()?;
+        let bytes = self.read_bytes(header)?;
+        // 备份：正文用原信整份内容（和 `system_mail_file(buf, …, "[系统]撤回的邮件备份", …)`
+        // 一样，连旧信头一起搬）。
+        let stamp = ryst_board::post::ctime_now();
+        let backup_text = render_bytes(
+            me,
+            "",
+            &encode_gbk("[系统]撤回的邮件备份")?,
+            &bytes,
+            site_name,
+        );
+        backup.deliver(
+            &backup_text,
+            &encode_gbk("[系统]撤回的邮件备份")?,
+            me,
+            false,
+        )?;
+
+        let mut rewritten = bytes[..header_len(&bytes)].to_vec();
+        rewritten.extend_from_slice(&encode_gbk(&format!("本文已经于 {stamp} 被 {me} 撤回\n"))?);
+        let path = self.body_path(header.filetime);
+        std::fs::write(&path, &rewritten).map_err(|source| RecordError::Io {
+            path: path.display().to_string(),
+            source,
+        })?;
+
+        // 收信人那边现在是“说明文字”，大小按新文件重算（`DIR_do_editmail()` 的净变化）。
+        let before = ryst_records::sizebyte::bytenum(header.sizebyte);
+        let after = u32::try_from(rewritten.len()).unwrap_or(u32::MAX);
+        if before > after {
+            let _ = reduce_mailsize(&self.root, &self.userid, before - after);
+        } else {
+            let _ = bump_mailsize(&self.root, &self.userid, after - before);
+        }
+        Ok(())
+    }
+
     /// 记录一条已经存在的信件（转寄/链接投递用，M3）。
     pub fn append_record(&self, record: &ArticleHeader) -> Result<(), RecordError> {
         self.ensure_dir()?;
@@ -304,6 +447,97 @@ impl Mailbox {
     fn body_path(&self, filetime: i32) -> PathBuf {
         self.dir().join(format!("M.{filetime}.A"))
     }
+}
+
+/// `deltree()` 的落点：`mail/.junk/<大写首字母>:<userid>:M.<filetime>.A`。
+/// `normalize()` 把相对路径里的 `/` 换成 `:`。
+#[must_use]
+pub fn junk_path(root: &Path, userid: &str, filetime: i32) -> PathBuf {
+    root.join("mail")
+        .join(".junk")
+        .join(format!("{}:{}:M.{filetime}.A", mytoupper(userid), userid))
+}
+
+fn unique_path(path: &Path) -> Result<PathBuf, RecordError> {
+    if !path.exists() {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|source| RecordError::Io {
+                path: parent.display().to_string(),
+                source,
+            })?;
+        }
+        return Ok(path.to_path_buf());
+    }
+    let base = path.to_string_lossy().into_owned();
+    for i in 0..1000 {
+        let candidate = PathBuf::from(format!("{base}+{i}"));
+        if !candidate.exists() {
+            return Ok(candidate);
+        }
+    }
+    Err(RecordError::Io {
+        path: base,
+        source: std::io::Error::new(std::io::ErrorKind::AlreadyExists, "垃圾箱里重名太多"),
+    })
+}
+
+/// `mytoupper()`：只把首字母（ASCII）转大写。
+fn mytoupper(text: &str) -> char {
+    text.chars()
+        .next()
+        .map(|c| c.to_ascii_uppercase())
+        .unwrap_or('_')
+}
+
+/// 信件头（三行 + 空行）的字节长度；没有空行就整份算头。
+fn header_len(bytes: &[u8]) -> usize {
+    bytes
+        .windows(2)
+        .position(|pair| pair == b"\n\n")
+        .map_or(bytes.len(), |at| at + 2)
+}
+
+/// 从信件头里取 `寄信人:` 与 `标  题:`（站点编码原样字节）。
+fn header_fields(bytes: &[u8]) -> (String, Vec<u8>) {
+    let head = &bytes[..header_len(bytes)];
+    let text = decode_gbk(head);
+    let mut sender = String::new();
+    let mut title = Vec::new();
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("寄信人: ") {
+            // `寄信人: uid (nick)`：只取 userid。
+            sender = rest.split(' ').next().unwrap_or("").to_owned();
+        } else if let Some(rest) = line.strip_prefix("标  题: ") {
+            title = encode_gbk(rest).unwrap_or_default();
+        }
+    }
+    (sender, title)
+}
+
+/// 拼一份信件（头三行 + 空行 + 正文），全按站点编码字节拼。
+fn render_bytes(sender: &str, nick: &str, title: &[u8], body: &[u8], site_name: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&encode_gbk("寄信人: ").unwrap_or_default());
+    out.extend_from_slice(&encode_gbk(sender).unwrap_or_default());
+    if !nick.is_empty() {
+        out.extend_from_slice(b" (");
+        out.extend_from_slice(&encode_gbk(nick).unwrap_or_default());
+        out.extend_from_slice(b")");
+    }
+    out.push(b'\n');
+    out.extend_from_slice(&encode_gbk("标  题: ").unwrap_or_default());
+    out.extend_from_slice(title);
+    out.push(b'\n');
+    out.extend_from_slice(&encode_gbk("发信站: ").unwrap_or_default());
+    out.extend_from_slice(&encode_gbk(site_name).unwrap_or_default());
+    out.extend_from_slice(b" (");
+    out.extend_from_slice(ryst_board::post::ctime_now().as_bytes());
+    out.extend_from_slice(b")\n\n");
+    out.extend_from_slice(body);
+    if !body.ends_with(b"\n") {
+        out.push(b'\n');
+    }
+    out
 }
 
 /// 未读信数：索引里没有 `FH_READ` 的记录条数（`mail.c:638` 同款判断）。
