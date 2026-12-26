@@ -14,4 +14,6 @@ path = "src/main.rs"
 [dependencies]
 ryst-i18n = { path = "../ryst-i18n" }
 ryst-records = { path = "../ryst-records" }
+ryst-server = { path = "../ryst-server" }
+tokio.workspace = true
 clap.workspace = true

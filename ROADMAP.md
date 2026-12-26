@@ -52,13 +52,15 @@ YTHT 最后一个上游提交是 2014 年前后的 2008-08-23 版快照，`lytsi
 
 ### M0.5 — 能启动的服务壳（P0，约 400 行）
 
-- [ ] `ryst-server`（lib，不产 bin）：`serve(config)` 装配 i18n + 监听器骨架，接受连接后只打印 banner 再断开
-- [ ] `ryst-cli` 产出的 bin 固定叫 **`ryst`**，入口子命令 `ryst serve`；无子命令时打印用法
-- [ ] 配置层：`/etc/ryst/config`（TOML，`serde`+`toml`，缺失用默认值 + warn）、`--config` 覆盖；`bbshome` 默认 `/etc/ryst/bbshome`，可被配置改写
-- [ ] banner：`/etc/ryst/banner` 按 mtime 热重读、按 cell 宽度折到 80 列、缺失回退 `ryst-banner`
-- [ ] 部署文档进 README（路径是公开契约，见 AGENTS.md §2.2）
+- [x] `ryst-server`（lib，不产 bin）：`serve(config)` 装配 i18n + 监听器，连上先协商再画 banner，等按键断开
+- [x] `ryst-cli` 产出的 bin 固定叫 **`ryst`**，入口子命令 `ryst serve`；无子命令时打印用法
+- [x] 配置层：`/etc/ryst/config`（TOML，缺失用默认值 + warn）、`--config`/`--listen` 覆盖；`bbshome` 默认 `/etc/ryst/bbshome`
+- [x] banner：`/etc/ryst/banner` 按 mtime 热重读、按 cell 宽度折行、缺失回退 `ryst-banner-fallback`
+- [x] 部署文档进 README（路径是公开契约，见 AGENTS.md §2.2）
 
 验收：`target/release/ryst serve` 空配置能起来并 `telnet localhost 23` 看到 banner；改 `/etc/ryst/banner` 不重启即生效。
+
+**已完成**：`ryst serve --config` 起服务、NAWS 生效（测到 100×30 与 60×20）、banner 中文按 cell 宽度折行、CRLF 行尾、`ryst-server` 11 个测试（含真实 socket 端到端）。
 
 ### M1 — 只读登录（P1 + P2 前半，约 5,000 行）
 

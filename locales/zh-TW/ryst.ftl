@@ -24,3 +24,8 @@ check-passwd = 使用者記錄：{ $abi }，{ $users } 筆
 check-boards = 看板：{ $boards } 個
 check-board = { $board }：{ $articles } 篇文章，{ $holes } 個空洞
 check-failed = 檢查失敗：{ $error }
+
+ryst-banner-fallback = 歡迎來到 Ryst。
+cli-usage = 用法：ryst serve [--config 路徑] [--listen 位址]；ryst --check bbshome 唯讀自檢。
+serve-start = 啟動 Ryst：bbshome={ $path }，監聽 { $listen }
+serve-failed = 啟動失敗：{ $error }

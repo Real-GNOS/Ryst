@@ -26,3 +26,8 @@ check-passwd = User records: { $abi }, { $users } entries
 check-boards = Boards: { $boards }
 check-board = { $board }: { $articles } articles, { $holes } holes
 check-failed = Check failed: { $error }
+
+ryst-banner-fallback = Welcome to Ryst.
+cli-usage = Usage: ryst serve [--config PATH] [--listen ADDR]; ryst --check bbshome for a read-only check.
+serve-start = Starting Ryst: bbshome={ $path }, listening on { $listen }
+serve-failed = Start failed: { $error }

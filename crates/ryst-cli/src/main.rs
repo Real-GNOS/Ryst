@@ -1,17 +1,17 @@
 //! `ryst` — command line entry point.
 //!
-//! M0/M1 scope: prove the localisation layer end to end, and give the record
-//! layer a way to be poked at a real `bbshome` (`--check`). `ryst serve` and the
-//! other subcommands arrive with M0.5/M2 in `ROADMAP.md`; this binary is where
-//! `clap` grows them.
+//! M0/M1/M0.5 scope: the i18n demo, the record layer self-check (`--check`) and
+//! the server entry point (`ryst serve`). 这个二进制是用户唯一看到的可执行文件，
+//! `ryst-server` 只是它链接的库（`AGENTS.md` §2.1）。
 
 use std::process::ExitCode;
 
-use clap::Parser;
+use clap::{Parser, Subcommand};
 use ryst_i18n::{FluentArgs, I18n, SHIPPED_LOCALES, dev_locales_dir};
 use ryst_records::article::BoardDir;
 use ryst_records::board::BoardTable;
 use ryst_records::passwd::PasswdFile;
+use ryst_server::Config as ServerConfig;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -43,6 +43,24 @@ struct Cli {
     /// parsed under the documented layout.
     #[arg(long, value_name = "DIR")]
     check: Option<String>,
+
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+/// 子命令。`serve` 是服务端入口，其余留给 M2+。
+#[derive(Subcommand, Debug)]
+enum Command {
+    /// Run the server (telnet listener; M0.5 只画 banner).
+    Serve {
+        /// Config file to read instead of `/etc/ryst/config`.
+        #[arg(long, value_name = "PATH")]
+        config: Option<String>,
+
+        /// Override the listen address from the config file.
+        #[arg(long, value_name = "ADDR")]
+        listen: Option<String>,
+    },
 }
 
 fn main() -> ExitCode {
@@ -56,7 +74,8 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    let requested = cli.lang.unwrap_or_default();
+    let lang_flag = cli.lang.clone();
+    let requested = cli.lang.clone().unwrap_or_default();
     let i18n = match I18n::load(&dir, &requested) {
         Ok(i18n) => i18n,
         Err(error) => {
@@ -93,7 +112,64 @@ fn main() -> ExitCode {
         return check_bbshome(&i18n, &bbshome);
     }
 
-    ExitCode::SUCCESS
+    match cli.command {
+        Some(Command::Serve { config, listen }) => run_serve(&i18n, config, listen, lang_flag),
+        None => {
+            println!();
+            println!("{}", i18n.text("cli-usage", None));
+            ExitCode::SUCCESS
+        }
+    }
+}
+
+/// `ryst serve`：读配置、装配 tokio、把服务跑起来。
+fn run_serve(
+    i18n: &I18n,
+    config_path: Option<String>,
+    listen: Option<String>,
+    lang: Option<String>,
+) -> ExitCode {
+    let path = config_path.unwrap_or_else(|| ryst_server::CONFIG_PATH.to_owned());
+    let (config, warnings) = match ServerConfig::load(&path) {
+        Ok(pair) => pair,
+        Err(error) => {
+            let mut args = FluentArgs::new();
+            args.set("error", error.to_string());
+            eprintln!("{}", i18n.text("serve-failed", Some(&args)));
+            return ExitCode::FAILURE;
+        }
+    };
+    for warning in warnings {
+        eprintln!("ryst: {warning}");
+    }
+
+    let mut args = FluentArgs::new();
+    args.set("path", config.bbshome.display().to_string());
+    args.set("listen", config.listen.clone());
+    println!("{}", i18n.text("serve-start", Some(&args)));
+
+    let config = config.with_overrides(listen, lang);
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            let mut args = FluentArgs::new();
+            args.set("error", error.to_string());
+            eprintln!("{}", i18n.text("serve-failed", Some(&args)));
+            return ExitCode::FAILURE;
+        }
+    };
+    match runtime.block_on(ryst_server::serve(config)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            let mut args = FluentArgs::new();
+            args.set("error", error.to_string());
+            eprintln!("{}", i18n.text("serve-failed", Some(&args)));
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// `ryst --check <bbshome>`：只读取证实录层能不能吃下真实站点数据。

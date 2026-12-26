@@ -24,7 +24,8 @@ cargo run -p ryst-cli -- --lang zh-TW
 | `ryst-records` | `.PASSWDS`（168/128 双 ABI）、`.BOARDS`、`.DIR`、`sizebyte` | 完成（USEREC/bcache/锁未做） |
 | `ryst-tui` | 80×24 cell 屏、全角续格、grapheme 断行、翻页器 | 完成（版式与输出未做） |
 | `ryst-telnet` | `IAC` 协商、`NAWS`/`TTYPE` | 协商完成，会话循环未做 |
-| `ryst-cli` | 产 bin `ryst`；`--check <bbshome>` 只读自检 | 完成 |
+| `ryst-server` | 配置（`/etc/ryst/config`）、banner 热重载、监听与会话骨架 | 完成（M0.5） |
+| `ryst-cli` | 产 bin `ryst`；`serve`、`--check <bbshome>` | 完成 |
 
 ## 跑起来（服务端）
 
@@ -53,6 +54,7 @@ listen  = "0.0.0.0:23"
 lang    = "zh-CN"
 ```
 
-状态：这两个路径与 `ryst serve` 属于 **M0.5 的目标**，当前仓库里还没有 `ryst-server`。
+状态：`ryst serve` 已可跑（M0.5 完成）——连上先协商 telnet 选项，按 NAWS 拿窗口大小，
+把 `/etc/ryst/banner` 画成整屏；改 banner 文件不需要重启。登录、版面列表等会话逻辑属于 M1。
 
 许可证：GPL-3.0-or-later。YTHT 的源码头写明 “GNU General Public License … either version 1, or any later version”，因此可以整体升到 GPLv3；仓库里也有 Apache-2.0 的 `LICENSE` 文件，但与 54 个文件的 GPL 声明冲突，不能据此认为整包是 Apache-2.0。

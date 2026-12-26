@@ -11,7 +11,10 @@
 | `clap` | 4 | `local_utl/` 的手写 `argv` 解析 | 子命令、帮助、补全不自己造 |
 | `unicode-width` | 0.2 | `bbs.c`/`io.c` 里的 CJK 宽度判断 | 全角=2 的宽度表有上千码点区间，自己抄必然漏；`unistr` 之类的替代品不需要 |
 | `unicode-segmentation` | 1 | — | 断行必须按 grapheme cluster，emoji/组合符按 `chars()` 切会拆坏；`unicode-width` 只给宽度不给边界 |
+| `tokio` | 1 | `smth_sshbbsd` 的 select 循环 + telnet 会话 | 每连接一个任务、accept 不阻塞、超时读 NAWS；自己写 epoll 循环等于重造有 bug 的轮子。features 只要 `rt-multi-thread,net,io-util,time,macros` |
+| `serde` | 1 | `site/bbsconfig` 的手写解析 | `/etc/ryst/config` 是 TOML，derive 是标准做法 |
+| `toml` | 0.8 | 同上 | 与 `serde` 配套，同功能不再引第二套 TOML 库 |
 
 待引入（首次使用时登记）：
 
-`tokio`、`bytes`、`crossterm`、`encoding_rs`、`memchr`、`regex`、`memmap2`、`byteorder`、`walkdir`、`tempfile`、`parking_lot`、`dashmap`、`russh`、`axum`、`askama`、`serde`、`toml`、`time`、`tracing`、`tracing-subscriber`、`argon2`、`des`、`md-5`、`data-encoding`、`flate2`、`anyhow`。
+`bytes`、`crossterm`、`encoding_rs`、`memchr`、`regex`、`memmap2`、`byteorder`、`walkdir`、`tempfile`、`parking_lot`、`dashmap`、`russh`、`axum`、`askama`、`time`、`tracing`、`tracing-subscriber`、`argon2`、`des`、`md-5`、`data-encoding`、`flate2`、`anyhow`。

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/ryst-i18n", "crates/ryst-records", "crates/ryst-tui", "crates/ryst-telnet", "crates/ryst-cli"]
+members = ["crates/ryst-i18n", "crates/ryst-records", "crates/ryst-tui", "crates/ryst-telnet", "crates/ryst-server", "crates/ryst-cli"]
 
 [workspace.package]
 version = "0.1.0"
@@ -17,6 +17,9 @@ thiserror = "2"
 clap = { version = "4", features = ["derive"] }
 unicode-width = "0.2"
 unicode-segmentation = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "macros"] }
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
 
 [profile.release]
 lto = "thin"

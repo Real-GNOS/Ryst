@@ -1,0 +1,20 @@
+[package]
+name = "ryst-server"
+description = "Ryst 服务端装配：配置、banner、监听器与会话骨架（lib，不产 bin）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ryst-i18n = { path = "../ryst-i18n" }
+ryst-telnet = { path = "../ryst-telnet" }
+ryst-tui = { path = "../ryst-tui" }
+tokio.workspace = true
+serde.workspace = true
+toml.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "macros"] }
