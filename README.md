@@ -40,6 +40,10 @@ target/release/ryst serve              # 启动服务端（telnet，默认 0.0.0
 target/release/ryst servchat           # 启动独立聊天服务器（7201–7204 四个房间）
 ```
 
+两个服务命令在**非 root** 下会自己 `sudo` 重跑一遍（提示一行、等你输密码），
+因为要绑低段端口和读写 `/etc/ryst`。不想提权就加 `--no-elevate`；
+没有终端（CI、nohup）时不会去碰 `sudo`，直接报错退出。
+
 部署布局是公开契约（细节见 `AGENTS.md` §2.2）：
 
 | 路径 | 作用 | 缺失时 |

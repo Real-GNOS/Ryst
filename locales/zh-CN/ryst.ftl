@@ -140,3 +140,5 @@ msg-backlog = 对方尚有一些讯息未处理
 talk-rejected = 对方已经拒收你的呼叫
 talk-pager-off = 对方呼叫器已关闭
 chatd-start = 聊天服务器监听 { $listen }，四个房间占 { $port }–{ $last }
+elevate-ask = 当前不是 root，正在用 sudo 提权……
+elevate-failed = 提权失败：{ $error }

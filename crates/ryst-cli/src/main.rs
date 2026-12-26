@@ -4,6 +4,8 @@
 //! the server entry point (`ryst serve`). 这个二进制是用户唯一看到的可执行文件，
 //! `ryst-server` 只是它链接的库（`AGENTS.md` §2.1）。
 
+mod elevate;
+
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
@@ -36,6 +38,10 @@ struct Cli {
     /// List the shipped locales and exit.
     #[arg(long)]
     locales: bool,
+
+    /// 不要在非 root 下自动 `sudo` 提权（CI、systemd 已是 root、跑高位端口时用）。
+    #[arg(long, global = true)]
+    no_elevate: bool,
 
     /// Read a real `bbshome` with the record layer and print what was found.
     ///
@@ -177,6 +183,27 @@ fn main() -> ExitCode {
     // 机器可读的子命令先处理：不能让演示文案把 stdout 弄脏（`--dump` 要能直接 diff）。
     if let Some(bbshome) = cli.dump.clone() {
         return dump_bbshome(&bbshome);
+    }
+
+    // 起服务要绑低段端口、读写 `/etc/ryst`：非 root 就先把自己 sudo 起来。
+    let serves = matches!(
+        cli.command,
+        Some(Command::Serve { .. } | Command::Servchat { .. })
+    );
+    if serves && !cli.no_elevate {
+        if elevate::will_elevate() {
+            println!("{}", i18n.text("elevate-ask", None));
+        }
+        match elevate::elevate() {
+            elevate::Elevation::NotNeeded => {}
+            elevate::Elevation::Done(code) => return code,
+            elevate::Elevation::Failed(error) => {
+                let mut args = FluentArgs::new();
+                args.set("error", error);
+                eprintln!("{}", i18n.text("elevate-failed", Some(&args)));
+                return ExitCode::FAILURE;
+            }
+        }
     }
 
     // `ryst serve` 的 stdout 留给日志：不要把 i18n 演示文案喷进服务端输出。

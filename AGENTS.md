@@ -55,6 +55,10 @@ CI（`.github/workflows/ci.yml`）只跑这四条。任何一条红，不允许�
   `ryst-server` 可以依赖任何下层 crate，下层 crate **绝不**依赖 `ryst-server`。
 - 启动命令固定为 `ryst serve`；不要出现 `ryst-server` 这个可执行文件名，也不要让 `ryst` 不带子命令就起服务。
 
+**`serve` / `servchat` 的提权**：非 root 启动时自己 `sudo` 重跑（`elevate.rs`，
+`RYST_ELEVATED` 防套娃，`--no-elevate` 逃生，无终端直接失败），
+用户不需要记 `sudo ryst serve`。
+
 ### 2.2 部署布局（固定路径，不提供“可配置到任意位置”的旋钮）
 
 | 路径 | 内容 | 缺失时 |
