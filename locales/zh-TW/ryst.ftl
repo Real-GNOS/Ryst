@@ -44,7 +44,19 @@ article-list-empty = 這個看板沒有文章。
 article-missing = 正文檔案讀不出來。
 
 list-hint = Enter 下一頁，數字進入，p 發文，m 信箱，q 返回
-read-hint = 空白鍵下一頁，r 回覆，q 返回
+read-hint = 空白鍵下一頁，r 回覆，d 刪除，E 修改，q 返回
+
+# 刪帖/改帖（只有作者本人；版主刪帖走 M3 的權限層）
+article-guest = 訪客不能刪改文章。
+article-delete-ask = 刪除文章 [{ $title }]？（y 確認，其他鍵取消）
+article-deleted = 已刪除。
+article-delete-failed = 刪除失敗：{ $error }
+article-delete-denied = 只能刪除自己的文章。
+article-edit-title = 新標題（Enter＝不改）：
+article-edit-body = 正文（單獨一行 . 結束，直接 . 保留原正文）：
+article-edited = 已修改。
+article-edit-failed = 修改失敗：{ $error }
+article-edit-denied = 只能修改自己的文章。
 site-error = 站點資料讀不出來：{ $error }
 enter-hint = 按任意鍵繼續
 post-title = 標題：

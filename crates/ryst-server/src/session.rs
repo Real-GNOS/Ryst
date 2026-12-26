@@ -68,6 +68,26 @@ pub struct SessionText {
     pub list_hint: String,
     /// 阅读页底部操作提示。
     pub read_hint: String,
+    /// 游客删改帖子时的拒绝语。
+    pub article_guest: String,
+    /// 删帖确认，`{title}`。
+    pub article_delete_ask: String,
+    /// 删帖成功。
+    pub article_deleted: String,
+    /// 删帖失败，`{error}`。
+    pub article_delete_failed: String,
+    /// 不是作者，不能删。
+    pub article_delete_denied: String,
+    /// 改帖的新标题提示。
+    pub article_edit_title: String,
+    /// 改帖的新正文提示。
+    pub article_edit_body: String,
+    /// 改帖成功。
+    pub article_edited: String,
+    /// 改帖失败，`{error}`。
+    pub article_edit_failed: String,
+    /// 不是作者，不能改。
+    pub article_edit_denied: String,
     /// 站点数据错误模板，`{error}`。
     pub site_error: String,
     /// “按任意键继续”。
@@ -138,6 +158,16 @@ impl SessionText {
             article_missing: i18n.text("article-missing", None),
             list_hint: i18n.text("list-hint", None),
             read_hint: i18n.text("read-hint", None),
+            article_guest: i18n.text("article-guest", None),
+            article_delete_ask: i18n.text("article-delete-ask", Some(&placeholder("title"))),
+            article_deleted: i18n.text("article-deleted", None),
+            article_delete_failed: i18n.text("article-delete-failed", Some(&placeholder("error"))),
+            article_delete_denied: i18n.text("article-delete-denied", None),
+            article_edit_title: i18n.text("article-edit-title", None),
+            article_edit_body: i18n.text("article-edit-body", None),
+            article_edited: i18n.text("article-edited", None),
+            article_edit_failed: i18n.text("article-edit-failed", Some(&placeholder("error"))),
+            article_edit_denied: i18n.text("article-edit-denied", None),
             site_error: i18n.text("site-error", Some(&placeholder("error"))),
             enter_hint: i18n.text("enter-hint", None),
             goodbye: i18n.text("session-goodbye", Some(&placeholder("user"))),
@@ -732,10 +762,35 @@ where
             continue;
         }
         let parent = articles[index];
-        if let Some(posted) = read_article(conn, board, &parent, text, user, info).await? {
-            articles.push(posted);
+        match read_article(conn, board, &parent, text, user, info).await? {
+            ReaderOutcome::Quit => {}
+            ReaderOutcome::Posted(header) => articles.push(header),
+            // 删帖/改帖后 `.DIR` 已经变了（删除是把原记录打 `FH_DEL`），重新读一遍
+            // 比在内存里打补丁安全。
+            ReaderOutcome::Changed => {
+                articles = match board.articles() {
+                    Ok(articles) => articles,
+                    Err(error) => {
+                        let message = text.fill(&text.site_error, &[("error", &error.to_string())]);
+                        conn.draw(&[message]).await?;
+                        let _ = conn.read_byte().await?;
+                        return Ok(());
+                    }
+                };
+                if !articles.is_empty() {
+                    page = page.min(articles.len().div_ceil(page_rows(conn.rows)) - 1);
+                }
+            }
         }
     }
+}
+
+/// 读帖页结束时的三种去向：什么都没发生、回复成功（新帖入列表）、`.DIR` 被改过
+/// （删帖或改帖，列表必须重读）。
+enum ReaderOutcome {
+    Quit,
+    Posted(ryst_records::article::ArticleHeader),
+    Changed,
 }
 
 /// 把正文按 cell 宽度折行，保留空行（`more.c` 的一行一屏）。
@@ -1112,7 +1167,7 @@ async fn read_article<S>(
     text: &SessionText,
     user: &SessionUser,
     info: &SiteInfo,
-) -> io::Result<Option<ryst_records::article::ArticleHeader>>
+) -> io::Result<ReaderOutcome>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -1147,12 +1202,12 @@ where
         conn.draw(&screen).await?;
 
         let Some(byte) = conn.read_byte().await? else {
-            return Ok(None);
+            return Ok(ReaderOutcome::Quit);
         };
         if byte == b'r' || byte == b'R' {
             // Fluent 会吃掉消息值末尾的空格，所以空格在这里补，不放进文案。
             let default_title = format!("{} {}", text.reply_prefix, ryst_board::title_of(article));
-            return compose_and_post(
+            let posted = compose_and_post(
                 conn,
                 board,
                 text,
@@ -1160,7 +1215,120 @@ where
                 info,
                 Some((article, &default_title)),
             )
-            .await;
+            .await?;
+            return Ok(match posted {
+                Some(header) => ReaderOutcome::Posted(header),
+                None => ReaderOutcome::Quit,
+            });
+        }
+        let owned = ryst_board::author_of(article) == user.userid;
+        if byte == b'd' || byte == b'D' {
+            // `article.c cancelpost()`：只能删自己的（版主删帖在 M3 的权限层里）。
+            if user.guest {
+                conn.draw(std::slice::from_ref(&text.article_guest)).await?;
+                let _ = conn.read_byte().await?;
+                continue;
+            }
+            if !owned {
+                conn.draw(std::slice::from_ref(&text.article_delete_denied))
+                    .await?;
+                let _ = conn.read_byte().await?;
+                continue;
+            }
+            let ask = text.fill(
+                &text.article_delete_ask,
+                &[("title", &ryst_board::title_of(article))],
+            );
+            conn.draw(std::slice::from_ref(&ask)).await?;
+            let Some(answer) = conn.read_byte().await? else {
+                return Ok(ReaderOutcome::Quit);
+            };
+            if answer != b'y' && answer != b'Y' {
+                continue;
+            }
+            match board.cancel(article, &user.userid, owned) {
+                Ok(()) => {
+                    conn.draw(std::slice::from_ref(&text.article_deleted))
+                        .await?;
+                    let _ = conn.read_byte().await?;
+                    return Ok(ReaderOutcome::Changed);
+                }
+                Err(error) => {
+                    let message = text.fill(
+                        &text.article_delete_failed,
+                        &[("error", &error.to_string())],
+                    );
+                    conn.draw(std::slice::from_ref(&message)).await?;
+                    let _ = conn.read_byte().await?;
+                    continue;
+                }
+            }
+        }
+        if byte == b'E' || byte == b'e' {
+            if user.guest {
+                conn.draw(std::slice::from_ref(&text.article_guest)).await?;
+                let _ = conn.read_byte().await?;
+                continue;
+            }
+            if !owned {
+                conn.draw(std::slice::from_ref(&text.article_edit_denied))
+                    .await?;
+                let _ = conn.read_byte().await?;
+                continue;
+            }
+            // 标题：回车＝不改。正文：单独一行 `.` 结束；一个字符都不打就 `.`＝保留原正文
+            // （`edit.c` 的行编辑器还没做，这里先给可用的替换式编辑）。
+            conn.draw(std::slice::from_ref(&text.article_edit_title))
+                .await?;
+            let Some(line) = conn.read_line(true).await? else {
+                return Ok(ReaderOutcome::Quit);
+            };
+            let typed = String::from_utf8_lossy(&trim(&line)).into_owned();
+            let title = if typed.is_empty() {
+                ryst_board::title_of(article)
+            } else {
+                typed
+            };
+            conn.draw(std::slice::from_ref(&text.article_edit_body))
+                .await?;
+            let mut new_body = String::new();
+            loop {
+                let Some(line) = conn.read_line(true).await? else {
+                    return Ok(ReaderOutcome::Quit);
+                };
+                let line = String::from_utf8_lossy(&line);
+                let line = line.trim_end_matches('\r');
+                if line.trim() == "." {
+                    break;
+                }
+                new_body.push_str(line);
+                new_body.push('\n');
+            }
+            if new_body.is_empty() {
+                new_body = body.clone();
+            }
+            let edited = board.edit(&ryst_board::post::Edit {
+                header: article,
+                author: &user.userid,
+                nick: &user.nick,
+                title: &title,
+                body: &new_body,
+                site_name: &info.name,
+                domain: &info.domain,
+            });
+            let (message, changed) = match edited {
+                Ok(_) => (text.article_edited.clone(), true),
+                Err(error) => (
+                    text.fill(&text.article_edit_failed, &[("error", &error.to_string())]),
+                    false,
+                ),
+            };
+            conn.draw(std::slice::from_ref(&message)).await?;
+            let _ = conn.read_byte().await?;
+            if changed {
+                return Ok(ReaderOutcome::Changed);
+            }
+            continue;
         }
         let Some(key) = PagerKey::from_byte(byte) else {
             continue;
@@ -1174,7 +1342,7 @@ where
             PagerKey::PageUp => offset = offset.saturating_sub(body_rows.saturating_sub(1)),
             PagerKey::End => offset = max_offset,
             PagerKey::Home => offset = 0,
-            PagerKey::Quit => return Ok(None),
+            PagerKey::Quit => return Ok(ReaderOutcome::Quit),
         }
     }
 }

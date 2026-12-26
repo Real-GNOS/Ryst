@@ -46,7 +46,19 @@ article-list-empty = This board has no posts.
 article-missing = The post body cannot be read.
 
 list-hint = Enter = next page, number = open, p = post, m = mail, q = back
-read-hint = Space = next page, r = reply, q = back
+read-hint = Space = next page, r = reply, d = delete, E = edit, q = back
+
+# Delete / edit (author only; moderator delete lands with the M3 permission layer)
+article-guest = Guests cannot delete or edit posts.
+article-delete-ask = Delete post [{ $title }]? (y to confirm, any other key cancels)
+article-deleted = Deleted.
+article-delete-failed = Delete failed: { $error }
+article-delete-denied = You can only delete your own posts.
+article-edit-title = New title (Enter = keep current):
+article-edit-body = Body (a single "." on its own line ends; just "." keeps the old body):
+article-edited = Edited.
+article-edit-failed = Edit failed: { $error }
+article-edit-denied = You can only edit your own posts.
 site-error = Cannot read the site data: { $error }
 enter-hint = Press any key to continue
 post-title = Subject:

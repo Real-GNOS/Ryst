@@ -98,7 +98,7 @@ YTHT 表头尾部还有“当前信箱容量 k, 已用空间 k”，Ryst 未接�
 | --- | --- |
 | 0 | `<标题>  <作者> (<filetime>)`（`ytht::reader_header()`） |
 | 1… | 正文（GBK→UTF-8 解码后按 `wrap_cells` 折行） |
-| 末行 | `read-hint`（`空格下一页，r 回复，q 返回`） |
+| 末行 | `read-hint`（`空格下一页，r 回复，d 删除，E 修改，q 返回`） |
 
 信箱读信页同构，末行 `mail-read-hint`。
 

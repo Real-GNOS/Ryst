@@ -605,3 +605,152 @@ async fn style_is_locked() {
         );
     }
 }
+
+/// 读帖页 `E` 改帖：同 `filetime` 重写正文与标题，`.DIR` 记录里的标题跟着变。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn edit_own_article_from_reader() {
+    let dir = tempdir("edit");
+    let bbshome = fixture(&dir, 0x1122_3344, false);
+    let (addr, listener) = start(&dir, bbshome.clone()).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut client = Client::connect(addr).await;
+    client.expect("测试站").await;
+    client.send("\r").await;
+    client.login("test", "secret").await;
+    client.expect("版面列表").await;
+
+    client.send("1\r").await;
+    client.expect("测试版：2 篇").await;
+    // 先发一帖（作者 test），再进自己那帖改。
+    client.send("p").await;
+    client.expect("标题").await;
+    client.send("旧标题\r").await;
+    client.expect("正文").await;
+    client.send("旧正文\r.\r").await;
+    client.expect("已发表").await;
+    client.send("\r").await;
+    client.expect("测试版：3 篇").await;
+    client.send("3\r").await;
+    client.expect("旧正文").await;
+
+    client.send("E").await;
+    client.expect("新标题").await;
+    client.send("新标题\r").await;
+    client.expect("保留原正文").await;
+    client.send("换过的正文\r.\r").await;
+    client.expect("已修改").await;
+    client.send("\r").await;
+    // 回到列表：标题已换，篇数不变（同一条记录原地改）。
+    client.expect("测试版：3 篇").await;
+    client.expect("新标题").await;
+
+    // 磁盘上必须还是同一个 filetime 的正文文件，内容已换。
+    let dir_file = BoardDir::open(bbshome.join("boards/Test/.DIR")).unwrap();
+    let last = dir_file.get(dir_file.len() - 1).unwrap();
+    assert_eq!(ryst_board::title_of(&last), "新标题");
+    let body = std::fs::read(bbshome.join(format!("boards/Test/M.{}.A", last.filetime))).unwrap();
+    let text = ryst_board::decode_gbk(&body);
+    assert!(text.contains("换过的正文"), "{text}");
+    assert!(!text.contains("旧正文"), "{text}");
+}
+
+/// 读帖页 `d` 删帖：原记录打 `FH_DEL`、正文文件不删不移、`<title> - <userid>` 进 `.JUNK`。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn delete_own_article_from_reader() {
+    let dir = tempdir("del");
+    let bbshome = fixture(&dir, 0x1122_3344, false);
+    let (addr, listener) = start(&dir, bbshome.clone()).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut client = Client::connect(addr).await;
+    client.expect("测试站").await;
+    client.send("\r").await;
+    client.login("test", "secret").await;
+    client.expect("版面列表").await;
+    client.send("1\r").await;
+    client.expect("测试版：2 篇").await;
+
+    client.send("p").await;
+    client.expect("标题").await;
+    client.send("要删的帖\r").await;
+    client.expect("正文").await;
+    client.send("待删正文\r.\r").await;
+    client.expect("已发表").await;
+    client.send("\r").await;
+    client.expect("测试版：3 篇").await;
+    client.send("3\r").await;
+    client.expect("待删正文").await;
+
+    // 先按一次非 y 取消，确认提示与“没删”都成立。
+    client.send("d").await;
+    client.expect("删除文章 [要删的帖]").await;
+    client.send("n").await;
+    client.expect("待删正文").await;
+
+    client.send("d").await;
+    client.expect("删除文章 [要删的帖]").await;
+    client.send("y").await;
+    client.expect("已删除").await;
+    client.send("\r").await;
+    client.expect("测试版：3 篇").await;
+    client.expect("要删的帖").await;
+
+    let dir_file = BoardDir::open(bbshome.join("boards/Test/.DIR")).unwrap();
+    let last = dir_file.get(dir_file.len() - 1).unwrap();
+    assert!(last.is_deleted(), "原记录应打 FH_DEL");
+    assert!(
+        bbshome
+            .join(format!("boards/Test/M.{}.A", last.filetime))
+            .is_file(),
+        "正文文件不删不移（article.c:279）"
+    );
+    // 作者自删进“纸篓”（`.JUNK`）；版主删进“回收”（`.DELETED`）——YTHT 的 `deltype` 4/5。
+    let deleted = std::fs::read(bbshome.join("boards/Test/.JUNK")).unwrap();
+    let text = ryst_board::decode_gbk(&deleted);
+    assert!(text.contains("要删的帖 - test"), "{text}");
+}
+
+/// 别人的帖子不能删也不能改。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cannot_delete_or_edit_someone_elses_article() {
+    let dir = tempdir("deldenied");
+    let bbshome = fixture(&dir, 0x1122_3344, false);
+    let (addr, listener) = start(&dir, bbshome).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut client = Client::connect(addr).await;
+    client.expect("测试站").await;
+    client.send("\r").await;
+    client.login("test", "secret").await;
+    client.expect("版面列表").await;
+    client.send("1\r").await;
+    client.expect("测试版：2 篇").await;
+    client.send("1\r").await;
+    client.expect("hello from article 1000").await;
+
+    client.send("d").await;
+    client.expect("只能删除自己的文章").await;
+    client.send("\r").await;
+    client.expect("hello from article 1000").await;
+
+    client.send("E").await;
+    client.expect("只能修改自己的文章").await;
+    client.send("\r").await;
+    client.expect("hello from article 1000").await;
+}

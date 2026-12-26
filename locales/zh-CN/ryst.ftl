@@ -45,7 +45,19 @@ article-list-empty = 这个版面没有文章。
 article-missing = 正文文件读不出来。
 
 list-hint = 回车下一页，数字进入，p 发帖，m 信箱，q 返回
-read-hint = 空格下一页，r 回复，q 返回
+read-hint = 空格下一页，r 回复，d 删除，E 修改，q 返回
+
+# 删帖/改帖（只有作者本人；版主删帖走 M3 的权限层）
+article-guest = 游客不能删改文章。
+article-delete-ask = 删除文章 [{ $title }]？（y 确认，其他键取消）
+article-deleted = 已删除。
+article-delete-failed = 删除失败：{ $error }
+article-delete-denied = 只能删除自己的文章。
+article-edit-title = 新标题（回车＝不改）：
+article-edit-body = 正文（单独一行 . 结束，直接 . 保留原正文）：
+article-edited = 已修改。
+article-edit-failed = 修改失败：{ $error }
+article-edit-denied = 只能修改自己的文章。
 site-error = 站点数据读不出来：{ $error }
 enter-hint = 按任意键继续
 post-title = 标题：
