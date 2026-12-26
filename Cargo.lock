@@ -402,6 +402,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ryst-chat"
+version = "0.1.0"
+dependencies = [
+ "unicode-width",
+]
+
+[[package]]
 name = "ryst-cli"
 version = "0.1.0"
 dependencies = [
@@ -445,6 +452,7 @@ version = "0.1.0"
 dependencies = [
  "fluent-bundle",
  "ryst-board",
+ "ryst-chat",
  "ryst-i18n",
  "ryst-mail",
  "ryst-records",
@@ -452,6 +460,7 @@ dependencies = [
  "ryst-tui",
  "serde",
  "thiserror 2.0.24",
+ "time",
  "tokio",
  "toml",
 ]

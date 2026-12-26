@@ -1,0 +1,11 @@
+[package]
+name = "ryst-chat"
+description = "聊天室：YTHT src/chat.c 的房间/代号/话题语义（进程内实现，不跑 bbschatd）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+unicode-width.workspace = true

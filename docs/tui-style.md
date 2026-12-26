@@ -102,7 +102,46 @@ YTHT 表头尾部还有“当前信箱容量 k, 已用空间 k”，Ryst 未接�
 
 信箱读信页同构，末行 `mail-read-hint`（`空格下一页，r 回信，f 转寄，d 删信，q 返回`）。
 
-## 6. 与 YTHT 的有意差异（不是 bug，别“修”）
+## 6. 聊天室（`chat.c ent_chat()` + `printchatline()`）
+
+原版骨架：顶栏（房间/话题）→ 分隔线 → 消息区（第 3 行滚到第 `t_lines-2` 行）→ 分隔线 →
+`<代号>:` 输入行。80×24 下逐行：
+
+| 行 | 内容 | 出处 |
+| --- | --- | --- |
+| 0 | ` 房间： <房间名>` 占 20 cell + 2 空格 + `话题：` 6 cell + 话题 52 cell | `ent_chat()` 的 `sprintf("\033[1;44;33m %-21s  ...")` |
+| 1 | 分隔线：78 个破折号 | `msg_seperator`（见本文 §6 差异 6） |
+| 2…21 | 消息区 20 行，**底部对齐**，多出来的从顶部滚掉 | `chatline` 从 2 滚到 `stop_line-1` |
+| 22 | 分隔线（同上） | `move(stop_line,0); outs(msg_seperator)` |
+| 23 | `<代号>: ` + 正在输入的内容 | `print_chatid()` + 从第 10 列起输入 |
+
+消息行文本（全部走 Fluent，代码里不出现字面量）：
+
+| 事件 | 模板 |
+| --- | --- |
+| 说话 | `chat-say` → `<代号>: <内容>` |
+| 进入 / 离开 | `chat-enter` / `chat-leave` → `* <代号> 进入聊天室` |
+| 改话题 | `chat-topic` → `* 话题：<话题>` |
+| 改代号 | `chat-rename` → `* <旧> 改名为 <新>` |
+
+列位置常量在 `ryst_tui::ytht`：`CHAT_TOP_CELLS`、`chatcol::{ROOM_W, TOPIC_LABEL, TOPIC_LABEL_W, TOPIC, TOPIC_W}`、
+`CHAT_MSG_ROWS`、`CHAT_RULE_TEXT`；排版函数 `chat_top()` / `chat_rule()` / `chat_input()`。
+
+**与 YTHT 的差异**（同上，都是有意为之）：
+
+1. **不跑 `bbschatd`**：原版是独立进程监听 `CHATPORT1..4`（7201–7204），telnet 进程用
+   `/!` 协议登录、`/b` 退出。Ryst 在 `ryst serve` 进程内共享一个 `ryst_chat::Hub`，
+   同一房间的多个会话直接互通；也不再跨机连线（`etc/chatstation` 的站间聊天不做）。
+2. **不保留 `→` 提示符**：原版 `printchatline()` 在最后一行末尾打 `→` 表示输入位置，
+   这里输入位置由第 24 行的 `<代号>:` 唯一表达，多一个 `→` 会和锁定版式打架。
+3. **分隔线 78 个 `—`**：原版是 39 个 GBK 全角破折号（2 字节/2 cell = 78 cell）；
+   UTF-8 的 `U+2014` 在 `unicode-width` 里是窄字符，所以用 78 个，屏幕列宽相同。
+4. **纯空白不广播**：原版只要输入框非空就发（发一串空格也算），这里 `trim()` 判空。
+5. **保留最近 200 行历史**：原版进房是空白屏，退出即丢；这里新进房的人能看到最近的对话。
+6. **无录音（`/set`）、无别名（`/alias`）、无 `/s` 传话**：`recflag`、`chat_aliases`、
+   `sendmsg` 分别依赖文件录音、别名表与 utmp 广播，M2 不做。
+
+## 7. 与 YTHT 的有意差异（不是 bug，别“修”）
 
 1. **无 SGR 颜色**：YTHT 用 `\033[1;44m` 一类底色高亮表头与未读，Ryst 只有列宽与字符一致。
    上色属于后续统一调色板，单独一次版式变更。
@@ -114,7 +153,7 @@ YTHT 表头尾部还有“当前信箱容量 k, 已用空间 k”，Ryst 未接�
    列宽照留。
 5. **日期按本地时区**：`time` crate 的 `UtcOffset::current_local_offset()`，取不到时退 UTC。
 
-## 7. 黄金快照
+## 8. 黄金快照
 
 `crates/ryst-server/tests/golden/`：
 
@@ -124,6 +163,7 @@ YTHT 表头尾部还有“当前信箱容量 k, 已用空间 k”，Ryst 未接�
 | `article_list.txt` | 文章列表 |
 | `reader.txt` | 读帖页第一屏 |
 | `mail_list.txt` | 信箱列表（1 封未读） |
+| `chat.txt` | 聊天室（1 人、一个话题、一句发言） |
 
 测试 `style_is_locked` 用真 TCP、真 `.PASSWDS`/`.BOARDS`/`.DIR` 起服务，抓最后一帧整屏
 （`ESC[H ESC[2J` 起到 24 行）逐字节比对。屏幕任何一格变了就是红。

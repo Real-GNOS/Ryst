@@ -45,7 +45,7 @@ article-list-title = { $board }: { $count } posts
 article-list-empty = This board has no posts.
 article-missing = The post body cannot be read.
 
-list-hint = Enter = next page, number = open, p = post, m = mail, q = back
+list-hint = Enter = next page, number = open, p = post, m = mail, x = chat, q = back
 read-hint = Space = next page, r = reply, d = delete, E = edit, q = back
 
 # Delete / edit (author only; moderator delete lands with the M3 permission layer)
@@ -94,3 +94,19 @@ mail-recalled = Recalled { $count } messages.
 mail-recall-failed = Recall failed: { $error }
 mail-junk-none = Nothing to pick from the junk pile.
 mail-junk-picked = Picked { $count } messages back from junk.
+chat-id-prompt = Chat handle (* to leave):
+chat-id-exists = That handle is already taken.
+chat-id-invalid = That handle is not valid.
+chat-hint = Enter to talk, /h help, /b leave
+chat-enter = * { $chatid } has entered the room
+chat-leave = * { $chatid } has left the room
+chat-topic = * Topic: { $topic }
+chat-rename = * { $old } is now known as { $new }
+chat-say = { $chatid }: { $text }
+chat-help-b = /b            leave the room
+chat-help-c = /c            clear the screen
+chat-help-n = /n <handle>   change your handle
+chat-help-r = /r <room>     switch room (1 lobby, 2 cafe, 3 moderators, 4 admins)
+chat-help-t = /t <topic>    set this room's topic
+chat-help-d = /d            show the site time
+chat-time = { $time }

@@ -112,6 +112,28 @@ pub struct SessionText {
     pub mail_sent_many: String,
     /// 群发时跳过的收信人，`{users}`。
     pub mail_send_skip: String,
+    /// 聊天室代号提示（`chat.c` “请输入聊天代号”）。
+    pub chat_id_prompt: String,
+    /// 代号被别人占了。
+    pub chat_id_exists: String,
+    /// 代号不合法。
+    pub chat_id_invalid: String,
+    /// 聊天室提示行：`/b` 退出等。
+    pub chat_hint: String,
+    /// 别人进来的系统行，`{chatid}`。
+    pub chat_enter: String,
+    /// 别人离开的系统行，`{chatid}`。
+    pub chat_leave: String,
+    /// 改话题的系统行，`{topic}`。
+    pub chat_topic: String,
+    /// 改代号的系统行，`{old}`、`{new}`。
+    pub chat_rename: String,
+    /// 一句发言，`{chatid}`、`{text}`。
+    pub chat_say: String,
+    /// 帮助文本（一行一条）。
+    pub chat_help: Vec<String>,
+    /// `/d` 的报时，`{time}`。
+    pub chat_time: String,
     /// 站点数据错误模板，`{error}`。
     pub site_error: String,
     /// “按任意键继续”。
@@ -204,6 +226,30 @@ impl SessionText {
             mail_junk_picked: i18n.text("mail-junk-picked", Some(&placeholder("count"))),
             mail_sent_many: i18n.text("mail-sent-many", Some(&placeholder("count"))),
             mail_send_skip: i18n.text("mail-send-skip", Some(&placeholder("users"))),
+            chat_id_prompt: i18n.text("chat-id-prompt", None),
+            chat_id_exists: i18n.text("chat-id-exists", None),
+            chat_id_invalid: i18n.text("chat-id-invalid", None),
+            chat_hint: i18n.text("chat-hint", None),
+            chat_enter: i18n.text("chat-enter", Some(&placeholder("chatid"))),
+            chat_leave: i18n.text("chat-leave", Some(&placeholder("chatid"))),
+            chat_topic: i18n.text("chat-topic", Some(&placeholder("topic"))),
+            chat_rename: i18n.text(
+                "chat-rename",
+                Some(&args(&[("old", "{old}"), ("new", "{new}")])),
+            ),
+            chat_say: i18n.text(
+                "chat-say",
+                Some(&args(&[("chatid", "{chatid}"), ("text", "{text}")])),
+            ),
+            chat_help: vec![
+                i18n.text("chat-help-b", None),
+                i18n.text("chat-help-c", None),
+                i18n.text("chat-help-n", None),
+                i18n.text("chat-help-r", None),
+                i18n.text("chat-help-t", None),
+                i18n.text("chat-help-d", None),
+            ],
+            chat_time: i18n.text("chat-time", Some(&placeholder("time"))),
             site_error: i18n.text("site-error", Some(&placeholder("error"))),
             enter_hint: i18n.text("enter-hint", None),
             goodbye: i18n.text("session-goodbye", Some(&placeholder("user"))),
@@ -260,6 +306,11 @@ fn placeholder(name: &'static str) -> fluent_bundle::FluentArgs<'static> {
         "title" => "{title}",
         "users" => "{users}",
         "board" => "{board}",
+        "chatid" => "{chatid}",
+        "topic" => "{topic}",
+        "new" => "{new}",
+        "text" => "{text}",
+        "time" => "{time}",
         _ => "{value}",
     };
     args(&[(name, literal)])
@@ -448,6 +499,7 @@ pub async fn run_session<S>(
     text: SessionText,
     mut banner: Banner,
     info: SiteInfo,
+    hub: std::sync::Arc<tokio::sync::Mutex<ryst_chat::Hub>>,
 ) -> io::Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -478,7 +530,7 @@ where
         user.userid.clone()
     };
 
-    board_loop(&mut conn, &site, &text, &user, &info).await?;
+    board_loop(&mut conn, &site, &text, &user, &info, &hub).await?;
 
     let bye = text.fill(&text.goodbye, &[("user", &display)]);
     conn.draw(&[bye]).await?;
@@ -587,6 +639,7 @@ async fn board_loop<S>(
     text: &SessionText,
     user: &SessionUser,
     info: &SiteInfo,
+    hub: &std::sync::Arc<tokio::sync::Mutex<ryst_chat::Hub>>,
 ) -> io::Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -678,6 +731,10 @@ where
         }
         if entry.eq_ignore_ascii_case("m") {
             mail_loop(conn, site, text, user, info).await?;
+            continue;
+        }
+        if entry.eq_ignore_ascii_case("x") {
+            chat_loop(conn, hub, text, user).await?;
             continue;
         }
         let Ok(choice) = entry.parse::<usize>() else {
@@ -893,6 +950,318 @@ where
             None => continue,
         }
     }
+}
+
+/// 聊天室（`src/chat.c`）：问代号 → 进房 → 说/命令/换房/离开。
+///
+/// 原版把这事交给独立进程 `bbschatd` 走 TCP（`CHATPORT1..4`）；这里直接在
+/// `ryst serve` 进程内共享一个 [`ryst_chat::Hub`]，多个 telnet 会话进同一房间就
+/// 互相看得见。屏幕骨架照 `ent_chat()`：顶栏（房间/话题）、分隔线、20 行消息区、
+/// 分隔线、`<代号>:` 输入行——逐字节冻结在 `docs/tui-style.md` §6。
+///
+/// 读键盘用 200ms 轮询（`tokio::time::timeout`）而不是推送：一个会话只有一条
+/// 连接，`select!` 与写屏抢 `&mut conn` 反而更乱；轮询期间没有新行就不重画。
+async fn chat_loop<S>(
+    conn: &mut Conn<S>,
+    hub: &std::sync::Arc<tokio::sync::Mutex<ryst_chat::Hub>>,
+    text: &SessionText,
+    user: &SessionUser,
+) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    // ---- 问代号（`chat.c:390` “请输入聊天代号(输入'*'退出)”）
+    let mut chatid = loop {
+        conn.draw(std::slice::from_ref(&text.chat_id_prompt))
+            .await?;
+        let Some(line) = conn.read_line(true).await? else {
+            return Ok(());
+        };
+        let typed = String::from_utf8_lossy(&trim(&line)).trim().to_owned();
+        if typed == "*" {
+            return Ok(());
+        }
+        let wanted = if typed.is_empty() {
+            user.userid.clone()
+        } else {
+            typed
+        };
+        let peer = ryst_chat::Peer {
+            chatid: ryst_chat::fix_chatid(&wanted),
+            userid: user.userid.clone(),
+            nick: user.nick.clone(),
+        };
+        let mut guard = hub.lock().await;
+        match guard.enter(1, peer) {
+            Ok(id) => break id,
+            Err(ryst_chat::JoinError::Exists) => {
+                drop(guard);
+                conn.draw(std::slice::from_ref(&text.chat_id_exists))
+                    .await?;
+            }
+            Err(_) => {
+                drop(guard);
+                conn.draw(std::slice::from_ref(&text.chat_id_invalid))
+                    .await?;
+            }
+        }
+    };
+
+    let mut room = 1u8;
+    let mut buffer: Vec<u8> = Vec::new();
+    let history_rows = conn.rows.saturating_sub(4).max(1);
+    let (mut shown, mut seen) = {
+        let guard = hub.lock().await;
+        let lines: Vec<String> = guard
+            .room(room)
+            .map(|room_ref| {
+                room_ref
+                    .tail(history_rows)
+                    .iter()
+                    .map(|line| render_event(&line.event, text))
+                    .collect()
+            })
+            .unwrap_or_default();
+        (lines, guard.last_seq(room))
+    };
+    shown.push(text.chat_hint.clone());
+
+    loop {
+        // 先把 hub 里别人（和自己刚才说的）产生的新行搬进 `shown`，再整屏重画。
+        {
+            let guard = hub.lock().await;
+            if guard.last_seq(room) > seen {
+                for line in guard.room(room).map(|r| r.after(seen)).unwrap_or_default() {
+                    shown.push(render_event(&line.event, text));
+                }
+                seen = guard.last_seq(room);
+            }
+        }
+        let topic = {
+            let guard = hub.lock().await;
+            guard
+                .room(room)
+                .map(|room_ref| room_ref.topic().to_owned())
+                .unwrap_or_default()
+        };
+        draw_chat(conn, room, &topic, &chatid, &shown, &buffer).await?;
+
+        // ---- 等一个键，或者等到别人说话（200ms 一轮）
+        loop {
+            match tokio::time::timeout(Duration::from_millis(200), conn.read_byte()).await {
+                Err(_) => {
+                    // 超时：有新行就回去重画，没有就继续等，不做无谓刷屏。
+                    let guard = hub.lock().await;
+                    if guard.last_seq(room) > seen {
+                        break;
+                    }
+                }
+                Ok(Ok(Some(key))) => match key {
+                    0x03 | 0x04 => {
+                        leave_chat(hub, room, &chatid).await;
+                        return Ok(());
+                    }
+                    0x11 => buffer.clear(), // Ctrl-Q 清输入行（`chat.c` 同款）
+                    0x7f | 0x08 => {
+                        // 退一个完整 UTF-8 字符
+                        while let Some(byte) = buffer.pop() {
+                            if byte & 0xc0 != 0x80 {
+                                break;
+                            }
+                        }
+                    }
+                    b'\r' | b'\n' => {
+                        conn.eat_line_tail();
+                        let raw = String::from_utf8_lossy(&buffer).into_owned();
+                        buffer.clear();
+                        if !raw.trim().is_empty() {
+                            let (flow, next_room) =
+                                chat_command(hub, text, room, &mut chatid, &raw, &mut shown)
+                                    .await?;
+                            if next_room != room {
+                                room = next_room;
+                                // 换房后重新铺新房间最近的历史（原版换房也是新窗口）。
+                                let guard = hub.lock().await;
+                                shown = guard
+                                    .room(room)
+                                    .map(|room_ref| {
+                                        room_ref
+                                            .tail(history_rows)
+                                            .iter()
+                                            .map(|line| render_event(&line.event, text))
+                                            .collect()
+                                    })
+                                    .unwrap_or_default();
+                                seen = guard.last_seq(room);
+                                shown.push(text.chat_hint.clone());
+                            }
+                            if matches!(flow, ChatFlow::Leave) {
+                                leave_chat(hub, room, &chatid).await;
+                                return Ok(());
+                            }
+                        }
+                        break;
+                    }
+                    byte if byte >= 0x20 => buffer.push(byte),
+                    _ => {}
+                },
+                Ok(Ok(None)) => {
+                    leave_chat(hub, room, &chatid).await;
+                    return Ok(());
+                }
+                Ok(Err(error)) => return Err(error),
+            }
+        }
+    }
+}
+
+/// 一行命令/发言处理完之后的走向。
+enum ChatFlow {
+    /// 继续（下一轮重画）。
+    Stay,
+    /// 立刻重画（清屏之类）。
+    Redraw,
+    /// 离开聊天室。
+    Leave,
+}
+
+/// 处理一次回车提交：命令就地执行，普通文本广播。
+#[allow(clippy::too_many_arguments)]
+async fn chat_command(
+    hub: &std::sync::Arc<tokio::sync::Mutex<ryst_chat::Hub>>,
+    text: &SessionText,
+    room: u8,
+    chatid: &mut String,
+    raw: &str,
+    shown: &mut Vec<String>,
+) -> io::Result<(ChatFlow, u8)> {
+    match ryst_chat::parse(raw) {
+        ryst_chat::Command::Quit => Ok((ChatFlow::Leave, room)),
+        ryst_chat::Command::Clear => {
+            shown.clear();
+            Ok((ChatFlow::Redraw, room))
+        }
+        ryst_chat::Command::Say(line) | ryst_chat::Command::Unknown(line) => {
+            let mut guard = hub.lock().await;
+            guard.say(room, chatid, &line);
+            Ok((ChatFlow::Stay, room))
+        }
+        ryst_chat::Command::Topic(topic) => {
+            let mut guard = hub.lock().await;
+            guard.set_topic(room, &topic);
+            Ok((ChatFlow::Stay, room))
+        }
+        ryst_chat::Command::Nick(new) => {
+            let mut guard = hub.lock().await;
+            match guard.rename(room, chatid, &new) {
+                Ok(id) => {
+                    *chatid = id;
+                    Ok((ChatFlow::Stay, room))
+                }
+                Err(ryst_chat::JoinError::Exists) => {
+                    drop(guard);
+                    shown.push(text.chat_id_exists.clone());
+                    Ok((ChatFlow::Redraw, room))
+                }
+                Err(_) => {
+                    drop(guard);
+                    shown.push(text.chat_id_invalid.clone());
+                    Ok((ChatFlow::Redraw, room))
+                }
+            }
+        }
+        ryst_chat::Command::Room(next) => {
+            let mut guard = hub.lock().await;
+            match guard.move_room(room, next, chatid) {
+                Ok(()) => Ok((ChatFlow::Redraw, next)),
+                Err(error) => {
+                    drop(guard);
+                    shown.push(error.to_string());
+                    Ok((ChatFlow::Redraw, room))
+                }
+            }
+        }
+        ryst_chat::Command::Date => {
+            shown.push(text.fill(&text.chat_time, &[("time", &chat_clock())]));
+            Ok((ChatFlow::Redraw, room))
+        }
+        ryst_chat::Command::Help => {
+            shown.extend(text.chat_help.iter().cloned());
+            Ok((ChatFlow::Redraw, room))
+        }
+    }
+}
+
+/// 站点时间戳（`/d`；`chat.c chat_date()` 用 `ctime()` 的原样字符串）。
+fn chat_clock() -> String {
+    let now = time::OffsetDateTime::now_local().unwrap_or_else(|_| time::OffsetDateTime::now_utc());
+    let format = time::macros::format_description!(
+        "[weekday repr:short] [month repr:short] [day padding:space] [hour]:[minute]:[second] [year]"
+    );
+    now.format(&format).unwrap_or_default()
+}
+
+/// 退出聊天室：从房间名单里摘掉，留一行 `* X 离开聊天室`。
+async fn leave_chat(
+    hub: &std::sync::Arc<tokio::sync::Mutex<ryst_chat::Hub>>,
+    room: u8,
+    chatid: &str,
+) {
+    let mut guard = hub.lock().await;
+    guard.leave(room, chatid);
+}
+
+/// 事件 → 一行文本（语言由 `SessionText` 决定，聊天室本身不存文案）。
+fn render_event(event: &ryst_chat::Event, text: &SessionText) -> String {
+    match event {
+        ryst_chat::Event::Enter(chatid) => text.fill(&text.chat_enter, &[("chatid", chatid)]),
+        ryst_chat::Event::Leave(chatid) => text.fill(&text.chat_leave, &[("chatid", chatid)]),
+        ryst_chat::Event::Topic(topic) => text.fill(&text.chat_topic, &[("topic", topic)]),
+        ryst_chat::Event::Rename(old, new) => {
+            text.fill(&text.chat_rename, &[("old", old), ("new", new)])
+        }
+        ryst_chat::Event::Say { chatid, text: said } => {
+            text.fill(&text.chat_say, &[("chatid", chatid), ("text", said)])
+        }
+    }
+}
+
+/// 整屏重画聊天室：顶栏 / 分隔线 / 消息区（底部对齐）/ 分隔线 / 输入行。
+async fn draw_chat<S>(
+    conn: &mut Conn<S>,
+    room: u8,
+    topic: &str,
+    chatid: &str,
+    shown: &[String],
+    buffer: &[u8],
+) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let rows = conn.rows.saturating_sub(4).max(1);
+    let cols = conn.cols;
+    // 行太长就折行（`chat.c printchatline()` 靠终端自动换行，这里显式折，才能锁版式）。
+    let mut physical: Vec<String> = Vec::new();
+    for line in shown {
+        physical.extend(ryst_tui::wrap_cells(line, cols));
+    }
+    let skip = physical.len().saturating_sub(rows);
+    let mut screen = vec![ryst_tui::ytht::chat_top(
+        ryst_chat::Hub::room_name(room),
+        topic,
+    )];
+    screen.push(ryst_tui::ytht::chat_rule());
+    for _ in 0..rows.saturating_sub(physical.len() - skip) {
+        screen.push(String::new());
+    }
+    for line in physical.iter().skip(skip) {
+        screen.push(line.clone());
+    }
+    screen.push(ryst_tui::ytht::chat_rule());
+    let input = String::from_utf8_lossy(buffer);
+    screen.push(ryst_tui::ytht::chat_input(chatid, &input));
+    conn.draw(&screen).await?;
+    Ok(())
 }
 
 /// 信箱：列表 → 读信；`s` 写信。

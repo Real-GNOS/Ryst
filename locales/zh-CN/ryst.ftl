@@ -44,7 +44,7 @@ article-list-title = { $board }：{ $count } 篇
 article-list-empty = 这个版面没有文章。
 article-missing = 正文文件读不出来。
 
-list-hint = 回车下一页，数字进入，p 发帖，m 信箱，q 返回
+list-hint = 回车下一页，数字进入，p 发帖，m 信箱，x 聊天室，q 返回
 read-hint = 空格下一页，r 回复，d 删除，E 修改，q 返回
 
 # 删帖/改帖（只有作者本人；版主删帖走 M3 的权限层）
@@ -93,3 +93,19 @@ mail-recalled = 已撤回 { $count } 封。
 mail-recall-failed = 撤回失败：{ $error }
 mail-junk-none = 哎呀，这年头垃圾也难找……
 mail-junk-picked = 哦，拣了 { $count } 封垃圾回来。
+chat-id-prompt = 请输入聊天代号（输入 * 退出）：
+chat-id-exists = 这个代号已经有人用了。
+chat-id-invalid = 这个代号是错误的。
+chat-hint = 直接回车说话，/h 帮助，/b 退出
+chat-enter = * { $chatid } 进入聊天室
+chat-leave = * { $chatid } 离开聊天室
+chat-topic = * 话题：{ $topic }
+chat-rename = * { $old } 改名为 { $new }
+chat-say = { $chatid }: { $text }
+chat-help-b = /b            离开聊天室
+chat-help-c = /c            清屏
+chat-help-n = /n <代号>      换个聊天代号
+chat-help-r = /r <房间号>    换房间（1 国际会议厅，2 咖啡红茶馆，3 版主会议室，4 管理者会议室）
+chat-help-t = /t <话题>      改本房间的话题
+chat-help-d = /d            看站点时间
+chat-time = { $time }

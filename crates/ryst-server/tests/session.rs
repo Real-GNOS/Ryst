@@ -112,6 +112,18 @@ impl Client {
         }
     }
 
+    /// 把已经到达的字节全部收下（等 250ms 没有新数据为止）。
+    async fn drain(&mut self) {
+        let mut buf = [0u8; 4096];
+        while tokio::time::timeout(Duration::from_millis(250), self.stream.read(&mut buf))
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or(0)
+            > 0
+        {}
+    }
+
     /// 丢掉已经收到的内容：接下来只认新帧。
     fn clear(&mut self) {
         self.seen.clear();
@@ -583,6 +595,21 @@ async fn style_is_locked() {
     tokio::time::sleep(Duration::from_millis(120)).await;
     let mail = last_frame(&client.seen);
 
+    // 聊天室：顶栏（房间/话题）、两条分隔线、20 行消息区、`<代号>:` 输入行。
+    client.send("q").await;
+    client.expect("版面列表（1 个）").await;
+    client.send("x\r").await;
+    client.expect("请输入聊天代号").await;
+    client.send("阿黄\r").await;
+    client.expect("房间： 国际会议厅").await;
+    client.send("/t 今天聊 TUI\r").await;
+    client.expect("话题：今天聊 TUI").await;
+    client.send("有人吗\r").await;
+    // 提交后输入行是空的，所以这串只可能出现在消息区。
+    client.expect("阿黄: 有人吗").await;
+    client.drain().await;
+    let chat = last_frame(&client.seen);
+
     let update = std::env::var("RYST_GOLDEN_UPDATE").is_ok();
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
     std::fs::create_dir_all(&dir).unwrap();
@@ -591,6 +618,7 @@ async fn style_is_locked() {
         ("article_list.txt", &articles),
         ("reader.txt", &reader),
         ("mail_list.txt", &mail),
+        ("chat.txt", &chat),
     ] {
         let path = dir.join(name);
         if update {
@@ -981,4 +1009,54 @@ async fn delete_moves_to_junk_and_j_key_picks_it_back() {
     client.send("\r").await;
     client.expect("信箱：1 封").await;
     client.expect("丢了又捡").await;
+}
+
+/// 两个 telnet 会话进同一房间互聊：进来、说话、离开都互相看得见。
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_sessions_chat_in_the_same_room() {
+    let dir = tempdir("chat");
+    let bbshome = fixture(&dir, 0x1122_3344, false);
+    add_user(&bbshome, b"other", 7, "secret");
+    let (addr, listener) = start(&dir, bbshome).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut a = Client::connect(addr).await;
+    a.expect("测试站").await;
+    a.send("\r").await;
+    a.login("test", "secret").await;
+    a.expect("版面列表").await;
+    a.send("x\r").await;
+    a.expect("请输入聊天代号").await;
+    a.send("阿黄\r").await;
+    a.expect("房间： 国际会议厅").await;
+
+    let mut b = Client::connect(addr).await;
+    b.expect("测试站").await;
+    b.send("\r").await;
+    b.login("other", "secret").await;
+    b.expect("版面列表").await;
+    b.send("x\r").await;
+    b.expect("请输入聊天代号").await;
+    b.send("阿黑\r").await;
+    b.expect("房间： 国际会议厅").await;
+
+    // A 看到 B 进来（200ms 轮询之内）。
+    a.expect("* 阿黑 进入聊天室").await;
+    b.send("有人在吗\r").await;
+    a.expect("阿黑: 有人在吗").await;
+
+    // 换房后老房间看得见离开，新房间看得见进入。
+    b.send("/r 2\r").await;
+    b.expect("房间： 咖啡红茶馆").await;
+    a.expect("* 阿黑 离开聊天室").await;
+
+    b.send("/b\r").await;
+    b.expect("版面列表").await;
+    a.send("/b\r").await;
+    a.expect("版面列表").await;
 }

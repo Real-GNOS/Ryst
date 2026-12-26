@@ -341,6 +341,63 @@ pub fn date_field(filetime: i32) -> String {
     local.format(&format).unwrap_or_else(|_| NO_TIME.to_owned())
 }
 
+/// 聊天室顶部横幅宽度（cell）：正好一屏 80 列。
+pub const CHAT_TOP_CELLS: usize = 80;
+
+/// 聊天室的分隔线：`chat.c` 的 `msg_seperator`。
+///
+/// 原版是 39 个 GBK 全角破折号（2 字节 / 2 cell = 78 cell）。UTF-8 的 `U+2014`
+/// 在 `unicode-width` 里是窄字符（1 cell），所以这里写 **78 个**，让屏幕上的列宽
+/// 和原版一模一样；字面量长度不同，占位相同。
+pub const CHAT_RULE_TEXT: &str =
+    "——————————————————————————————————————————————————————————————————————————————";
+
+/// 聊天室屏的列位置（cell 列号）。
+pub mod chatcol {
+    /// 顶部横幅里 `房间： X` 的宽度。
+    pub const ROOM_W: usize = 20;
+    /// 顶栏到 `话题：` 之间的两格。
+    pub const TOPIC_LABEL: usize = ROOM_W + 2;
+    /// `话题：` 本身的宽度。
+    pub const TOPIC_LABEL_W: usize = 6;
+    /// 话题正文起点。
+    pub const TOPIC: usize = TOPIC_LABEL + TOPIC_LABEL_W;
+    /// 话题正文宽度（把剩下的一直铺到第 80 格）。
+    pub const TOPIC_W: usize = super::CHAT_TOP_CELLS - TOPIC;
+}
+
+/// 聊天室消息区行数：`chat.c` 的 `chatline` 从第 3 行（0 基第 2 行）滚到
+/// `stop_line = t_lines - 2`（24 行屏即第 23 行、0 基第 22 行），中间 20 行。
+pub const CHAT_MSG_ROWS: usize = 20;
+
+/// 聊天室顶栏：`房间： <名字>` + `话题：<字符串>`（`ent_chat()` 的 `sprintf` 版式）。
+///
+/// 原版还在这行右侧放 6 格 `录音中`（`recflag`）；录音没实现，那 6 格并进话题宽度，
+/// 见 `docs/tui-style.md` §6。
+#[must_use]
+pub fn chat_top(room_name: &str, topic: &str) -> String {
+    let mut line = String::from(" ");
+    line.push_str(&field(&format!("房间： {room_name}"), chatcol::ROOM_W - 1));
+    line.push_str("  ");
+    line.push_str(&field("话题：", chatcol::TOPIC_LABEL_W));
+    line.push_str(&field(topic, chatcol::TOPIC_W));
+    field(&line, CHAT_TOP_CELLS)
+}
+
+/// 聊天室分隔线（顶栏下、消息区上、输入行上各一条）。
+#[must_use]
+pub fn chat_rule() -> String {
+    CHAT_RULE_TEXT.to_owned()
+}
+
+/// 聊天室输入行：`<代号>:` + 空格 + 正在输入的内容（超宽截断）。
+#[must_use]
+pub fn chat_input(chatid: &str, buffer: &str) -> String {
+    let head = format!("{chatid}: ");
+    let room = CHAT_TOP_CELLS.saturating_sub(cell_width(&head));
+    format!("{head}{}", truncate_cells(buffer, room))
+}
+
 /// 读帖页标题行：`标题  作者 (filetime)`。
 #[must_use]
 pub fn reader_header(title: &str, author: &str, filetime: i32) -> String {
@@ -490,5 +547,29 @@ mod tests {
     fn long_title_cut_by_cells() {
         let line = article(1, "yin", &"汉".repeat(40));
         assert_eq!(cell_width(&line), ARTICLE_LINE_CELLS);
+    }
+
+    #[test]
+    fn chat_top_is_80_cells_and_keeps_columns() {
+        let top = chat_top("国际会议厅", "今天聊 TUI");
+        assert_eq!(cell_width(&top), CHAT_TOP_CELLS);
+        let col = |needle: &str| {
+            let at = top.find(needle).unwrap();
+            cell_width(&top[..at])
+        };
+        assert_eq!(col("房间："), 1);
+        assert_eq!(col("话题："), chatcol::TOPIC_LABEL);
+        assert_eq!(col("今天聊"), chatcol::TOPIC);
+        // 空话题也要把整行铺满。
+        assert_eq!(cell_width(&chat_top("咖啡红茶馆", "")), CHAT_TOP_CELLS);
+    }
+
+    #[test]
+    fn chat_rule_and_input_follow_the_frozen_shape() {
+        assert_eq!(cell_width(&chat_rule()), 78);
+        assert_eq!(chat_input("阿黄", "有人吗"), "阿黄: 有人吗");
+        // 长输入按 cell 截断，不把行顶出 80 列。
+        let long = "字".repeat(60);
+        assert_eq!(cell_width(&chat_input("阿黄", &long)), CHAT_TOP_CELLS);
     }
 }

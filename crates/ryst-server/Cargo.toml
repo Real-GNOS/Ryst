@@ -15,10 +15,13 @@ ryst-records = { path = "../ryst-records" }
 fluent-bundle.workspace = true
 ryst-board = { path = "../ryst-board" }
 ryst-mail = { path = "../ryst-mail" }
+ryst-chat = { path = "../ryst-chat" }
+time.workspace = true
 tokio.workspace = true
 serde.workspace = true
 toml.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+time.workspace = true
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "macros"] }
