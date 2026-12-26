@@ -28,7 +28,7 @@ use ryst_i18n::I18n;
 use ryst_records::crypt::{PasswordCheck, check_password};
 use ryst_records::passwd::PasswdFile;
 use ryst_telnet::{Event, TelnetCodec};
-use ryst_tui::{PagerKey, fit_cells, wrap_cells};
+use ryst_tui::{PagerKey, fit_cells, wrap_cells, ytht};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::Banner;
@@ -555,14 +555,13 @@ where
             .iter()
             .map(|header| ryst_board::decode_gbk(header.title_bytes()))
             .collect();
-        let rows = page_rows(conn.rows);
-        let pages = names.len().div_ceil(rows);
         let mut lines = vec![
             text.fill(&text.welcome, &[("user", &display)]),
             text.fill(
                 &text.board_list_title,
                 &[("count", &names.len().to_string())],
             ),
+            ytht::board_header(),
         ];
         if !user.guest {
             // 有未读信就在版面列表上顶一行，省得每次都要进信箱才知道（YTHT 顶栏同款）。
@@ -571,14 +570,29 @@ where
                 lines.push(text.fill(&text.mail_unread, &[("count", &unread.to_string())]));
             }
         }
+        // 版面列表的固定占行（标题两行 + 列名 + 提示行 + 可能的未读行）不参与翻页，
+        // 否则第 24 行会被挤掉——YTHT 也是一屏 `BBS_PAGESIZE` 条。
+        let rows = conn.rows.saturating_sub(lines.len() + 1).max(1);
+        let pages = names.len().div_ceil(rows);
+        page %= pages.max(1);
         let start = page * rows;
         for (offset, index) in (start..names.len()).take(rows).enumerate() {
-            lines.push(format!(
-                "{:>3}. {} {}",
-                offset + 1,
-                names[index],
-                titles[index]
-            ));
+            let header = &boards[index];
+            let total = ryst_board::last_post(site.root(), &names[index])
+                .map_or(0, |(_, total)| u32::try_from(total).unwrap_or(0));
+            lines.push(
+                ytht::BoardRow {
+                    index: start + offset + 1,
+                    name: &names[index],
+                    kind: header.kind(),
+                    title: &titles[index],
+                    bm: &String::from_utf8_lossy(header.first_moderator()),
+                    total,
+                    score: 0,
+                    unread: false,
+                }
+                .render(),
+            );
         }
         lines.push(text.list_hint.clone());
         conn.draw(&lines).await?;
@@ -653,29 +667,37 @@ where
             ])
             .await?;
         } else {
-            let rows = page_rows(conn.rows);
+            let mut lines = vec![
+                text.fill(
+                    &text.article_list_title,
+                    &[("board", &title), ("count", &articles.len().to_string())],
+                ),
+                ytht::article_header(&title),
+            ];
+            let rows = conn.rows.saturating_sub(lines.len() + 1).max(1);
             let pages = articles.len().div_ceil(rows);
             page %= pages;
-            let mut lines = vec![text.fill(
-                &text.article_list_title,
-                &[("board", &title), ("count", &articles.len().to_string())],
-            )];
             let start = page * rows;
             for (offset, article) in articles[start..].iter().take(rows).enumerate() {
-                let mut mark = ' ';
-                if article.is_deleted() {
-                    mark = 'D';
+                // YTHT 的类型字符：删除 X、文摘 g（读过的 G）、其余空格。
+                let kind = if article.is_deleted() {
+                    'X'
                 } else if article.is_digest() {
-                    mark = 'G';
-                } else if article.is_top() {
-                    mark = 'T';
-                }
-                lines.push(format!(
-                    "{:>3}{mark} {} {}",
-                    offset + 1,
-                    ryst_board::author_of(article),
-                    ryst_board::title_of(article)
-                ));
+                    'g'
+                } else {
+                    ' '
+                };
+                lines.push(
+                    ytht::ArticleRow {
+                        index: start + offset + 1,
+                        owner: &ryst_board::author_of(article),
+                        date: &ytht::date_field(article.filetime),
+                        title: &ryst_board::title_of(article),
+                        kind,
+                        attached: article.has_attachment(),
+                    }
+                    .render(),
+                );
             }
             lines.push(text.list_hint.clone());
             conn.draw(&lines).await?;
@@ -809,9 +831,8 @@ where
                 return Ok(());
             }
         };
+        // 信箱一屏的固定占行：标题 + 列名 + 提示行 = 3，正好是 `page_rows` 的假设。
         let rows = page_rows(conn.rows);
-        let pages = mails.len().div_ceil(rows).max(1);
-        page %= pages;
         let unread = ryst_mail::unread_count(site.root(), &user.userid);
         if mails.is_empty() {
             conn.draw(&[
@@ -822,25 +843,39 @@ where
             .await?;
         } else {
             // 信箱列表新信在上：YTHT 的 mail 列表就是这个习惯。
-            let mut lines = vec![text.fill(
-                &text.mail_list_title_unread,
-                &[
-                    ("count", &mails.len().to_string()),
-                    ("unread", &unread.to_string()),
-                ],
-            )];
+            let mut lines = vec![
+                text.fill(
+                    &text.mail_list_title_unread,
+                    &[
+                        ("count", &mails.len().to_string()),
+                        ("unread", &unread.to_string()),
+                    ],
+                ),
+                ytht::mail_header(),
+            ];
             let start = page * rows;
             for (offset, mail) in mails.iter().rev().skip(start).take(rows).enumerate() {
-                lines.push(format!(
-                    "{:>3}  {} {}",
-                    offset + 1,
-                    ryst_board::author_of(&mail.header),
-                    ryst_board::title_of(&mail.header)
-                ));
+                use ryst_records::article::FH_REPLIED;
+                let accessed = mail.header.accessed;
+                lines.push(
+                    ytht::MailRow {
+                        index: start + offset + 1,
+                        owner: &ryst_board::author_of(&mail.header),
+                        date: &ytht::date_field(mail.header.filetime),
+                        title: &ryst_board::title_of(&mail.header),
+                        read: accessed & ryst_records::article::FH_READ != 0,
+                        replied: accessed & FH_REPLIED != 0,
+                        deleted: mail.header.is_deleted(),
+                        attached: mail.header.has_attachment(),
+                    }
+                    .render(),
+                );
             }
             lines.push(text.mail_list_hint.clone());
             conn.draw(&lines).await?;
         }
+        let pages = mails.len().div_ceil(rows).max(1);
+        page %= pages;
 
         let Some(line) = conn.read_command().await? else {
             return Ok(());

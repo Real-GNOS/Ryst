@@ -502,3 +502,106 @@ async fn mail_reply_and_delete_from_session() {
     reader.send("y").await;
     reader.expect("信箱：1 封").await;
 }
+
+/// 把累积的原始字节切成帧：每次 `draw()` 都以 `\x1b[H\x1b[2J` 开头、每行以 `\r\n` 结束。
+/// 取最后一帧 = 用户此刻看到的整屏。
+fn last_frame(seen: &str) -> String {
+    const CLEAR: &str = "\x1b[H\x1b[2J";
+    let start = seen.rfind(CLEAR).expect("没有整屏绘制");
+    let frame = &seen[start + CLEAR.len()..];
+    let mut out = String::new();
+    for (index, line) in frame.split("\r\n").enumerate() {
+        if index == 24 {
+            break;
+        }
+        if index > 0 {
+            out.push('\n');
+        }
+        out.push_str(line.trim_end());
+    }
+    out
+}
+
+/// 版式锁定：整屏文本与 `tests/golden/*.txt` 逐字节相同。
+///
+/// 这是 `docs/tui-style.md` 的可执行部分。**改版式必须同时改这两个文件**，否则这里
+/// 直接红——维护者按约定回滚。`RYST_GOLDEN_UPDATE=1` 时改写黄金文件（只在确认版式
+/// 变更被批准后使用）。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn style_is_locked() {
+    let dir = tempdir("style");
+    let bbshome = fixture(&dir, 0x1122_3344, false);
+    let (addr, listener) = start(&dir, bbshome).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut client = Client::connect(addr).await;
+    client.expect("测试站").await;
+    client.send("\r").await;
+    client.login("test", "secret").await;
+
+    client.expect("版面列表（1 个）").await;
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    let boards = last_frame(&client.seen);
+
+    client.send("1\r").await;
+    client.expect("测试版：2 篇").await;
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    let articles = last_frame(&client.seen);
+
+    client.send("1\r").await;
+    client.expect("hello from article 1000").await;
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    let reader = last_frame(&client.seen);
+
+    // 信箱列表（一封信、未读 `N`）：列名 + ★ 行也要锁。
+    client.send("q").await;
+    client.expect("测试版：2 篇").await;
+    client.send("q").await;
+    client.expect("版面列表（1 个）").await;
+    client.send("m\r").await;
+    client.expect("信箱").await;
+    client.send("s\r").await;
+    client.expect("收信人").await;
+    client.send("test\r").await;
+    client.expect("标题").await;
+    client.send("自寄一封信\r").await;
+    client.expect("正文").await;
+    client.send("第一行\r.\r").await;
+    client.expect("已寄给 test").await;
+    client.send("\r").await;
+    client.expect("信箱：1 封").await;
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    let mail = last_frame(&client.seen);
+
+    let update = std::env::var("RYST_GOLDEN_UPDATE").is_ok();
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, screen) in [
+        ("board_list.txt", &boards),
+        ("article_list.txt", &articles),
+        ("reader.txt", &reader),
+        ("mail_list.txt", &mail),
+    ] {
+        let path = dir.join(name);
+        if update {
+            std::fs::write(&path, screen).unwrap();
+            continue;
+        }
+        let expected = std::fs::read_to_string(&path).unwrap_or_else(|_| {
+            panic!(
+                "缺黄金文件 {}；确认版式后 RYST_GOLDEN_UPDATE=1 cargo test 生成",
+                path.display()
+            )
+        });
+        assert_eq!(
+            screen.trim_end(),
+            expected.trim_end(),
+            "版式变了：{name}\n--- 实际 ---\n{screen}\n--- 期望 ---\n{expected}"
+        );
+    }
+}

@@ -83,10 +83,14 @@ YTHT 最后一个上游提交是 2014 年前后的 2008-08-23 版快照，`lytsi
 
 - [x] `ryst-board`：版面列表、文章列表、阅读、发帖、回复（`sizebyte` 按 `numbyte` 分档、`numposts` 自增）
 - [ ] `ryst-board`：改帖、删帖、版主操作、精华区（`.DELETED` 链、`G`/`T` 标记）
+  - [x] `Board::edit`（同 `filetime` 重写正文 + 刷 `title/edittime/sizebyte`，`edit.c write_header()` 语义）
+  - [x] `Board::cancel`（`<title> - <userid>` 截 32 字节、清 `FH_MARKED|FH_SPEC|FH_DIGEST`、追加 `.DELETED`/`.JUNK`、原记录打 `FH_DEL`、正文文件不删不移）
+  - [ ] 会话键位（读帖页 `d` 删帖 / `E` 改帖）与对应 Fluent 文案
 - [x] `ryst-mail`：站内信件读、写、索引（`mail/<X>/<userid>/.DIR` + `M.<t>.A`，`寄信人/标  题/发信站` 三行头、`FH_SYSMAIL`、`mailsize` 累加）
 - [x] `ryst-mail`：回信（`Re: ` 标题 + `【 在 X 的来信中提到: 】` 引文）、删信（记录 `memmove`+`ftruncate`、正文删除、`mailsize` 扣减）、未读标记写回（`FH_READ`/`FH_REPLIED`）
 - [ ] `ryst-mail`：转寄、群发、撤回、垃圾箱（`mail/.junk`）
 - [ ] `ryst-chat`：两人对聊、多人聊天室、传话、好友
+- [x] **TUI 版式对齐 YTHT 并锁定**：`docs/tui-style.md` 冻结列位置与标记字符，`ryst-tui::ytht` 实现，`style_is_locked` 用真服务整屏帧对 `tests/golden/*.txt` 逐字节比对（改版式不改规格 → 回滚）
 - [ ] 编辑器 `edit.c` 语义：光标移动、插入/删除、区块标记、粘贴、自动换行（cell 宽度）
 
 验收：两个 telnet 会话互相发信、对聊；帖子落盘后能被 YTHT 原程序读出。

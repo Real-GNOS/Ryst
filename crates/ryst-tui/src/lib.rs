@@ -15,6 +15,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 pub mod pager;
+pub mod ytht;
 
 pub use pager::{Pager, PagerKey};
 

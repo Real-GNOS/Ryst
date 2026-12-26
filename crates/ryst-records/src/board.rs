@@ -168,6 +168,22 @@ impl BoardHeader {
         cut(&self.title)
     }
 
+    /// 版面类别字符（`boardheader.type[0]`，`boards.c` 的 `bptr->header.type`）。
+    ///
+    /// 老站点里有 `type` 为 0 或空格的历史数据，统一折成 `b`（讨论版）以免把控制字符
+    /// 打进终端。
+    #[must_use]
+    pub fn kind(&self) -> char {
+        let c = self.type_[0] as char;
+        if c.is_ascii_graphic() { c } else { 'b' }
+    }
+
+    /// 第一版主 userid（`bm[0]`），版面列表的“管理员”列用它。
+    #[must_use]
+    pub fn first_moderator(&self) -> &[u8] {
+        cut(&self.bm[0])
+    }
+
     /// 非空版主 ID 列表（保持原下标顺序）。
     #[must_use]
     pub fn moderators(&self) -> Vec<(&[u8], i32)> {

@@ -11,7 +11,12 @@ Ryst 是 YTHT（一塌糊涂 BBS，C，`src/` + `ythtlib/` 共 **73,970 行**）
 1. **磁盘格式只读不破**：`PASSWD`、`USEREC`、每版 `.DIR`、`.BOARDS`、`bbshome/` 下信件与文章文件，字节布局必须能被 YTHT 原程序读取。新增字段一律走旁挂文件（`*.ryst`），不改原文件；改格式必须同时提交迁移工具和 golden 测试。
 2. **终端是 80×24 cell 模型**：宽度按**显示宽度**计算，不是字节、不是 `chars().count()`。CJK 全角占 2 cell，组合符号占 0。全部走 `unicode-width`。
 3. **中文是源语言**：用户可见文本的错误分支、帮助、提示都以 `zh-CN` 为源，其余语言是翻译。代码里不允许出现直接面向用户的字面量。
-4. **不做功能扩张**：v1 不做 YTHT 没有的社交功能、算法推荐、App 客户端。裁剪清单见 `ROADMAP.md` 的"明确不做"。
+4. **版式是锁定接口（style lock）**：版面列表 / 文章列表 / 信箱列表 / 读帖页的列位置与
+   标记字符由 `docs/tui-style.md` 冻结，`crates/ryst-tui/src/ytht.rs` 实现，
+   `crates/ryst-server/tests/golden/*.txt` 逐字节守。**改版式必须同一个提交里改这三样**；
+   只改代码不改规格的，维护者直接 `git revert`。telnet 最终是给人用的，"看起来差不多"
+   不算通过。
+5. **不做功能扩张**：v1 不做 YTHT 没有的社交功能、算法推荐、App 客户端。裁剪清单见 `ROADMAP.md` 的"明确不做"。
 
 ---
 
@@ -145,7 +150,8 @@ board-read-denied-prefix = 你没有阅读
 |---|---|
 | 记录格式 | `fixtures/` 存脱敏真实样本，读→写→再读必须字节相同（`assert_eq!` 整块 `Vec<u8>`） |
 | i18n | 漂移检查（见 §4.5），新增语言自动纳入 |
-| 屏幕 | 80×24 渲染快照：把 cell 矩阵序列化成文本断言，不用截图 |
+| 屏幕 | 80×24 渲染快照：把 cell 矩阵序列化成文本断言，不用截图；见 `docs/tui-style.md` §7 |
+| 版式锁定 | `style_is_locked`：真服务抓整屏帧，与 `tests/golden/*.txt` 逐字节比对。改版式先改 `docs/tui-style.md` |
 | 会话 | telnet 端到端：脚本化按键流 → 期望屏幕文本 |
 | 压力 | 单进程 ≥500 并发 telnet 会话，CPU < 1 核 |
 
@@ -187,3 +193,4 @@ i18n: add zh-TW for mail.read
 - 提交带 `TODO`/`FIXME` 无 issue 号。
 - 提交 `.ftl` 只改一种语言。
 - 用截图代替可断言测试。
+- 未经 `docs/tui-style.md` 同改就动列宽、列位置、未读/已读/附件标记字符。

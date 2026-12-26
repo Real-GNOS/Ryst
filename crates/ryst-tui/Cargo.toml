@@ -10,3 +10,4 @@ repository.workspace = true
 [dependencies]
 unicode-width.workspace = true
 unicode-segmentation.workspace = true
+time = { version = "0.3.45", features = ["local-offset", "formatting", "macros"] }
