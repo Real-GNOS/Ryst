@@ -1,0 +1,22 @@
+[workspace]
+resolver = "2"
+members = ["crates/ryst-i18n", "crates/ryst-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/Real-GNOS/Ryst"
+
+[workspace.dependencies]
+fluent-bundle = "0.15"
+fluent-syntax = "0.11"
+unic-langid = "0.9"
+thiserror = "2"
+clap = { version = "4", features = ["derive"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "abort"

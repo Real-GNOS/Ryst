@@ -1,0 +1,16 @@
+[package]
+name = "ryst-cli"
+description = "Ryst command line entry point"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "ryst"
+path = "src/main.rs"
+
+[dependencies]
+ryst-i18n = { path = "../ryst-i18n" }
+clap.workspace = true

@@ -1,0 +1,21 @@
+# Ryst — 繁體中文目錄。以 zh-CN 為源語言同步。
+
+ryst-title = Ryst
+ryst-about = YTHT 的 Rust 重寫：保留協定與資料格式，刪掉重複勞動。
+ryst-greeting = 你好，{ $user }。
+
+locale-current = 目前語言：{ $locale }
+locale-available = 可用語言：{ $list }
+
+board-unread = { $count ->
+    [0] 沒有未讀文章
+   *[other] { $count } 篇未讀
+}
+
+mail-unread = { $count ->
+    [0] 沒有未讀信件
+   *[other] { $count } 封未讀信件
+}
+
+pager-hint = 空白鍵整頁，j/k 一行，q 離開
+session-goodbye = 再見，{ $user }。

@@ -1,0 +1,159 @@
+# ROADMAP — Ryst
+
+YTHT 最后一个上游提交是 2014 年前后的 2008-08-23 版快照，`lytsing/ytht` 的最后一次推送是 2023-11，实质停更已超过十年。Ryst 的目标是：**保留协议与数据格式，删掉所有重复劳动**。
+
+## 0. 预算基准（实测，非估算）
+
+在本机对 `lytsing/ytht`（`bbsdev.ytht.net` 2008-08-23 版）逐个目录统计：
+
+| 目录 | `.c` 行 | `.h` 行 | 合计 |
+|---|---:|---:|---:|
+| `src/` | 50,690 | 968 | **51,658** |
+| `ythtlib/` | 21,788 | 524 | **22,312** |
+| 合计（v1 范围） | 72,478 | 1,492 | **73,970** |
+
+即 Ryst 要面对的是 **73,970 行 C**，不是 7 万整。另外这些目录**不在** v1 范围内（各有替代或暂不做）：
+
+| 目录 | 行数 | 处置 |
+|---|---:|---|
+| `local_utl/` | 17,519 | 按需做成 `ryst` 子命令，不整包移植 |
+| `innbbsd/` | 17,451 | NNTP 转信，v1 不做 |
+| `smth_sshbbsd/` | 13,640 | 换成 `russh`，零行自写 |
+| `libythtbbs/` | 8,036 | 记录层的对等实现，计入 P1 |
+| `atthttpd/` | 1,010 | 换成 `axum` |
+
+`ythtlib/` 22,312 行里 **17,106 行是 GBK↔Big5 码表**（`convcode.c` 12,106 + `convtable.c` 5,000）。`encoding_rs` 自带这些码表，这部分在 Rust 里是 **0 行**。
+
+`src/` 体量分布（前 20，决定排期顺序）：
+
+```
+7827 moneycenter.c   4105 bbs.c       2409 announce.c   2047 station.c    2017 maintain.c
+1931 talk.c          1800 killer.c    1793 mail.c       1741 read.c       1699 edit.c
+1679 boards.c        1609 xyz.c       1371 io.c         1370 main.c       1254 vote.c
+1174 friendtest.c    1076 more.c      1070 chat.c       1044 bm.c         1029 list.c
+```
+
+**目标：73,970 行 C → 26,000–30,000 行 Rust。** 差额来自三处：码表归零（−17k）、SSH/HTTP/NNTP 用库（−31k）、C 里的样板（参数解析、字符串拼接、错误码）消失。
+
+---
+
+## 1. 里程碑
+
+### M0 — 能跑的空壳（P0，约 1,500 行 Rust）
+
+- [x] Cargo workspace、`rust-toolchain.toml`、CI 四件套（build/test/clippy/fmt）
+- [x] `ryst-i18n`：Fluent 加载、locale 协商、**三语漂移测试**
+- [x] `locales/{zh-CN,en-US,zh-TW}/ryst.ftl`
+- [x] `AGENTS.md`（开发契约）、本文件
+- [ ] `docs/records/` 记录格式逆向笔记（`PASSWD`、`USEREC`、`.DIR`、`.BOARDS` 字段表）
+- [ ] `docs/deps.md` 依赖登记表
+
+验收：`cargo test --workspace` 绿；`cargo run -p ryst-cli -- --lang zh-TW` 三种语言文案正确输出。
+
+### M1 — 只读登录（P1 + P2 前半，约 5,000 行）
+
+- [ ] `ryst-records`：`PASSWD`/`USEREC` 读写、`.DIR` 索引、`bcache` 缓存、站内锁
+- [ ] `ryst-tui`：80×24 cell 缓冲、全角宽度、翻页器（`more.c` 语义：空格整屏、`j/k` 行、`q` 退）
+- [ ] `ryst-telnet`：telnet 选项协商 + 会话循环
+- [ ] 登录 → 主菜单 → 进版面 → 读一篇文章 → 退出
+
+验收：用真实 `bbshome` 快照登录已有账号；读出的文章正文与 YTHT 原程序逐字节一致。
+
+### M2 — 发帖与通信（P3 + P4，约 9,500 行）
+
+- [ ] `ryst-board`：版面列表、文章列表、阅读、发帖、改帖、删帖、版主操作、精华区
+- [ ] `ryst-mail`：站内信件（收发、回复、转寄、批量）
+- [ ] `ryst-chat`：两人对聊、多人聊天室、传话、好友
+- [ ] 编辑器 `edit.c` 语义：光标移动、插入/删除、区块标记、粘贴、自动换行（cell 宽度）
+
+验收：两个 telnet 会话互相发信、对聊；帖子落盘后能被 YTHT 原程序读出。
+
+### M3 — 站务与对外接入（P5 + P6，约 6,000 行）
+
+- [ ] `ryst-admin`：版主/站务权限、投票、封禁（`killer.c`）、站内信公告、`station.c` 站务菜单
+- [ ] `ryst-ssh`：`russh` 接入，与 telnet 共用会话层
+- [ ] `ryst-http`：`axum` 只读 Web（版面列表、文章阅读）
+- [ ] 迁移工具 `ryst-migrate`：`site/bbsconfig` → TOML，旧密码哈希 → argon2 惰性升级
+
+验收：SSH 与 telnet 同屏一致；Web 端能读同一篇文章；旧账号首次登录后密码自动升级且不影响旧客户端。
+
+### M4 — 上线（P7，约 1,000 行）
+
+- [ ] 500 并发会话压测：单进程 CPU < 1 核，延迟 p99 < 30 ms
+- [ ] 崩溃恢复：写盘中断后 `.DIR` 索引可重建
+- [ ] 备份/回滚脚本
+
+---
+
+## 2. 模块与 crate 对照（行数预算）
+
+| crate | 来源（YTHT） | 行数预算 | 关键依赖 |
+|---|---|---:|---|
+| `ryst-records` | `libythtbbs/`、`src/bcache.c`(835) | 3,000 | `memmap2` `byteorder` `walkdir` `tempfile` |
+| `ryst-tui` | `bbs.c`(4105) `io.c`(1371) `more.c`(1076) `smth_screen.c`(1026) `select.c`(599) | 5,000 | `crossterm` `unicode-width` `unicode-segmentation` |
+| `ryst-telnet` | `main.c`(1370) 的会话部分 | 1,200 | `tokio` `bytes` |
+| `ryst-board` | `boards.c`(1679) `read.c`(1741) `edit.c`(1699) `list.c`(1029) `announce.c`(2409) `bm.c`(1044) | 5,500 | `memchr` `regex` |
+| `ryst-mail` | `mail.c`(1793) | 1,800 | — |
+| `ryst-chat` | `talk.c`(1931) `chat.c`(1070) `sendmsg.c`(972) `friendtest.c`(1174) `comm_lists.c`(797) | 4,000 | `dashmap` `parking_lot` |
+| `ryst-admin` | `station.c`(2047) `maintain.c`(2017) `vote.c`(1254) `killer.c`(1800) `xyz.c`(1609) | 4,000 | — |
+| `ryst-wallet` | `moneycenter.c`(7827) | 1,200 | 见下 |
+| `ryst-tui` 之上的适配 | — | — | — |
+| `ryst-ssh` | `smth_sshbbsd/`(13,640) | 700 | `russh` |
+| `ryst-http` | `atthttpd/`(1,010) + CGI | 800 | `axum` `askama` |
+| `ryst-cli` / `ryst-migrate` | `local_utl/` 按需 | 800 | `clap` `serde` `toml` |
+| `ryst-i18n` | — | 300 | `fluent-bundle` `unic-langid` |
+| 合计 | | **26,000–30,000** | |
+
+`moneycenter.c` 是 7,827 行的虚拟经济（货币、利息、转账、彩票、商店、赌场一类玩法）。**v1 只保留账户/余额/转账/积分四个能力（约 1,200 行）**，其余玩法不移植——它不是 BBS 的核心，也不是这次重写的目标。
+
+---
+
+## 3. 明确不做
+
+1. **NNTP 转信**（`innbbsd/`，17,451 行）。现代站点不需要 UUCP 式 federation；要做另立项目。
+2. **整包移植 `local_utl/`**（17,519 行）。按需做成子命令，用一次写一次。
+3. **自建 SSH 服务器**（`smth_sshbbsd/`）。`russh` 已经覆盖协议层。
+4. **YTHT 的私有压缩格式**（`szm.c`）。换 `flate2`，旧档一次性转换。
+5. **虚拟经济玩法**（见上）。
+6. **站内小游戏、Web 端写操作**（v1 Web 只读）。
+7. **兼容 YTHT 的 `static` 全局状态**。会话状态一律显式传递。
+
+---
+
+## 4. 数据兼容策略
+
+磁盘格式是唯一不能重写的东西。三层处理：
+
+1. **零转换层**：`PASSWD`、`USEREC`、`.DIR`、`.BOARDS`、文章正文文件，Ryst 直接按原布局读写。golden 测试用 `fixtures/` 里的构造样本做"读→写→字节相同"。
+2. **旁挂层**：Ryst 需要而 YTHT 没有的元数据（会话 token、统计、索引加速）写到 `<path>.ryst`，YTHT 忽略即可。
+3. **升级层**：确实要改的（密码哈希、配置格式），用 `ryst-migrate` 明确迁移，并在日志里留下可回滚点。
+
+判断标准：**YTHT 原程序能读 Ryst 写出的数据，Ryst 能读 YTHT 写出的数据。** 任何一端做不到，就是 bug。
+
+---
+
+## 5. 风险
+
+| 风险 | 影响 | 对策 |
+|---|---|---|
+| `.DIR` 是定长记录+偏移索引，长文/删帖会在中间留洞 | 数据损坏 | 先写"只读校验器"，能扫描并报告洞；写路径全部走事务式 rename |
+| GBK/Big5 双编码历史数据 | 乱码 | `encoding_rs` 双向转换，转换失败保留原字节并标记 |
+| telnet 客户端差异（Termius、SecureCRT、Windows telnet） | 界面错乱 | 协商里显式声明 `TTYPE`/`NAWS`，按 80×24 兜底 |
+| 全角宽度在 emoji、组合字符上不一致 | 表格错位 | 统一 `unicode-width`，测试覆盖 emoji/组合/零宽 |
+| 翻译后文案超宽 | 界面崩 | 断行按 cell 计算，`en-US` 文案进快照测试 |
+
+---
+
+## 6. 排期建议
+
+单人全职的粗略估算（不含社区运营）：
+
+| 里程碑 | 内容 | 周 |
+|---|---|---:|
+| M0 | 骨架、i18n、文档 | 0.5 |
+| M1 | 记录层 + 屏幕 + telnet 只读 | 3 |
+| M2 | 发帖 + 通信 | 5 |
+| M3 | 站务 + SSH + Web | 3 |
+| M4 | 压测与上线 | 1 |
+
+合计约 12–13 周。M1 完成前不要并行开 M2——记录层改一次，上面全部重写一遍。
