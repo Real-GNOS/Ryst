@@ -62,9 +62,12 @@ YTHT 最后一个上游提交是 2014 年前后的 2008-08-23 版快照，`lytsi
 
 ### M1 — 只读登录（P1 + P2 前半，约 5,000 行）
 
-- [ ] `ryst-records`：`PASSWD`/`USEREC` 读写、`.DIR` 索引、`bcache` 缓存、站内锁
-- [ ] `ryst-tui`：80×24 cell 缓冲、全角宽度、翻页器（`more.c` 语义：空格整屏、`j/k` 行、`q` 退）
-- [ ] `ryst-telnet`：telnet 选项协商 + 会话循环
+- [x] `ryst-records`：`.PASSWDS`（168/128 双 ABI 探测）、`.BOARDS`、`.DIR` 读写 + `sizebyte` 逐项移植（全仓 53 个测试绿）
+- [ ] `ryst-records`：`USEREC/` 每用户文件、`bcache` 缓存、站内锁（`flock` 语义）
+- [x] `ryst-tui`：80×24 cell 缓冲、全角/续格、grapheme 断行、翻页器（空格整屏留一行重叠、`j/k`、`g/G`、`q`）
+- [ ] `ryst-tui`：版面列表/文章列表的固定版式、转义序列输出（`crossterm` 只做适配，不接管布局）
+- [x] `ryst-telnet`：`IAC` 状态机、`ECHO`/`SGA`/`TTYPE`/`NAWS`、`IAC IAC` 转义、跨 read 拼接
+- [ ] `ryst-telnet`：会话循环（接 `ryst-server`，M0.5 之后）
 - [ ] 登录 → 主菜单 → 进版面 → 读一篇文章 → 退出
 
 验收：用真实 `bbshome` 快照登录已有账号；读出的文章正文与 YTHT 原程序逐字节一致。

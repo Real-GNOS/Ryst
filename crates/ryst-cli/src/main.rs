@@ -1,13 +1,17 @@
 //! `ryst` — command line entry point.
 //!
-//! M0 scope: prove the localisation layer end to end. Real subcommands
-//! (`migrate`, `passwd`, `mkhash`, …) arrive with the milestones in
-//! `ROADMAP.md`; this binary is where `clap` grows them.
+//! M0/M1 scope: prove the localisation layer end to end, and give the record
+//! layer a way to be poked at a real `bbshome` (`--check`). `ryst serve` and the
+//! other subcommands arrive with M0.5/M2 in `ROADMAP.md`; this binary is where
+//! `clap` grows them.
 
 use std::process::ExitCode;
 
 use clap::Parser;
 use ryst_i18n::{FluentArgs, I18n, SHIPPED_LOCALES, dev_locales_dir};
+use ryst_records::article::BoardDir;
+use ryst_records::board::BoardTable;
+use ryst_records::passwd::PasswdFile;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -32,6 +36,13 @@ struct Cli {
     /// List the shipped locales and exit.
     #[arg(long)]
     locales: bool,
+
+    /// Read a real `bbshome` with the record layer and print what was found.
+    ///
+    /// Read-only: nothing is written back. Exits non-zero if a file cannot be
+    /// parsed under the documented layout.
+    #[arg(long, value_name = "DIR")]
+    check: Option<String>,
 }
 
 fn main() -> ExitCode {
@@ -78,5 +89,93 @@ fn main() -> ExitCode {
     println!("{}", i18n.text("pager-hint", None));
     println!("{}", i18n.text("session-goodbye", Some(&args)));
 
+    if let Some(bbshome) = cli.check {
+        return check_bbshome(&i18n, &bbshome);
+    }
+
     ExitCode::SUCCESS
+}
+
+/// `ryst --check <bbshome>`：只读取证实录层能不能吃下真实站点数据。
+fn check_bbshome(i18n: &I18n, bbshome: &str) -> ExitCode {
+    let root = std::path::Path::new(bbshome);
+    let mut args = FluentArgs::new();
+    args.set("path", bbshome);
+
+    let passwd_path = root.join(".PASSWDS");
+    let passwd = match PasswdFile::open(&passwd_path) {
+        Ok(file) => file,
+        Err(error) => {
+            args.set("error", error.to_string());
+            eprintln!("{}", i18n.text("check-failed", Some(&args)));
+            return ExitCode::FAILURE;
+        }
+    };
+
+    args.set(
+        "abi",
+        match passwd.abi() {
+            ryst_records::Abi::Lp64 => "LP64/168",
+            ryst_records::Abi::Ilp32 => "ILP32/128",
+        },
+    );
+    args.set("users", passwd.len() as i64);
+    println!("{}", i18n.text("check-passwd", Some(&args)));
+
+    let boards_path = root.join("boards").join(".BOARDS");
+    if !boards_path.exists() {
+        args.set("error", boards_path.display().to_string());
+        eprintln!("{}", i18n.text("check-failed", Some(&args)));
+        return ExitCode::FAILURE;
+    }
+    let boards = match BoardTable::open(&boards_path) {
+        Ok(table) => table,
+        Err(error) => {
+            args.set("error", error.to_string());
+            eprintln!("{}", i18n.text("check-failed", Some(&args)));
+            return ExitCode::FAILURE;
+        }
+    };
+    args.set("boards", boards.len() as i64);
+    println!("{}", i18n.text("check-boards", Some(&args)));
+
+    let mut failures = 0usize;
+    for board in boards.iter() {
+        let name = String::from_utf8_lossy(board.name()).into_owned();
+        let dir_path = root
+            .join("boards")
+            .join(std::str::from_utf8(board.name()).unwrap_or(""))
+            .join(".DIR");
+        let dir = match BoardDir::open(&dir_path) {
+            Ok(dir) => dir,
+            Err(error) if error.is_not_found() => {
+                // 空版面可能连 .DIR 都没有；不算失败。
+                print_board(i18n, &name, 0, 0);
+                continue;
+            }
+            Err(error) => {
+                // 文件在但长度/布局不对：必须报错，不能当成空版面糊过去。
+                args.set("error", error.to_string());
+                eprintln!("{}", i18n.text("check-failed", Some(&args)));
+                failures += 1;
+                continue;
+            }
+        };
+        print_board(i18n, &name, dir.len(), dir.hole_count());
+    }
+
+    if failures == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+/// 打印单个版面的统计。
+fn print_board(i18n: &I18n, name: &str, articles: usize, holes: usize) {
+    let mut args = FluentArgs::new();
+    args.set("board", name);
+    args.set("articles", articles as i64);
+    args.set("holes", holes as i64);
+    println!("{}", i18n.text("check-board", Some(&args)));
 }

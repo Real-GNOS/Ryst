@@ -1,0 +1,12 @@
+[package]
+name = "ryst-tui"
+description = "YTHT 80x24 cell screen model, wide-character layout and the --More-- pager"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+unicode-width.workspace = true
+unicode-segmentation.workspace = true

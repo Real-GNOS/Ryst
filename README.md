@@ -16,6 +16,16 @@ cargo test --workspace
 cargo run -p ryst-cli -- --lang zh-TW
 ```
 
+## 仓库结构
+
+| crate | 职责 | 状态 |
+|---|---|---|
+| `ryst-i18n` | Fluent 加载、locale 协商、三语漂移测试 | 完成 |
+| `ryst-records` | `.PASSWDS`（168/128 双 ABI）、`.BOARDS`、`.DIR`、`sizebyte` | 完成（USEREC/bcache/锁未做） |
+| `ryst-tui` | 80×24 cell 屏、全角续格、grapheme 断行、翻页器 | 完成（版式与输出未做） |
+| `ryst-telnet` | `IAC` 协商、`NAWS`/`TTYPE` | 协商完成，会话循环未做 |
+| `ryst-cli` | 产 bin `ryst`；`--check <bbshome>` 只读自检 | 完成 |
+
 ## 跑起来（服务端）
 
 面向用户的二进制只有一个：`ryst`。没有 `ryst-server` 这个可执行文件，

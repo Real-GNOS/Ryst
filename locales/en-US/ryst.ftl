@@ -21,3 +21,8 @@ mail-unread = { $count ->
 
 pager-hint = Space for a page, j/k for a line, q to quit
 session-goodbye = Goodbye, { $user }.
+
+check-passwd = User records: { $abi }, { $users } entries
+check-boards = Boards: { $boards }
+check-board = { $board }: { $articles } articles, { $holes } holes
+check-failed = Check failed: { $error }

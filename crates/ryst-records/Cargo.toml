@@ -1,0 +1,11 @@
+[package]
+name = "ryst-records"
+description = "YTHT on-disk record layer: byte-exact readers and writers for .PASSWDS, .BOARDS and per-board .DIR"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+thiserror.workspace = true

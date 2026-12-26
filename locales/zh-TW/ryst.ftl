@@ -19,3 +19,8 @@ mail-unread = { $count ->
 
 pager-hint = 空白鍵整頁，j/k 一行，q 離開
 session-goodbye = 再見，{ $user }。
+
+check-passwd = 使用者記錄：{ $abi }，{ $users } 筆
+check-boards = 看板：{ $boards } 個
+check-board = { $board }：{ $articles } 篇文章，{ $holes } 個空洞
+check-failed = 檢查失敗：{ $error }

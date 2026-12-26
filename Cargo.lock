@@ -216,6 +216,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "ryst-i18n",
+ "ryst-records",
 ]
 
 [[package]]
@@ -226,6 +227,28 @@ dependencies = [
  "fluent-syntax",
  "thiserror 2.0.24",
  "unic-langid",
+]
+
+[[package]]
+name = "ryst-records"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.24",
+]
+
+[[package]]
+name = "ryst-telnet"
+version = "0.1.0"
+dependencies = [
+ "ryst-tui",
+]
+
+[[package]]
+name = "ryst-tui"
+version = "0.1.0"
+dependencies = [
+ "unicode-segmentation",
+ "unicode-width",
 ]
 
 [[package]]
@@ -390,6 +413,18 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "unicode-segmentation"
+version = "1.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8d309bcbf7a8c8c9b320728bfe9b8c49c0f177e26fd5bff47528db4cb7df8ddc"
+
+[[package]]
+name = "unicode-width"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
 
 [[package]]
 name = "utf8parse"

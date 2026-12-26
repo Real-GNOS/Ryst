@@ -1,0 +1,11 @@
+[package]
+name = "ryst-telnet"
+description = "telnet 选项协商与 NAWS/TTYPE 解码，供 Ryst 会话层复用"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ryst-tui = { path = "../ryst-tui" }

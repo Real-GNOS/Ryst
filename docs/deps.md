@@ -9,7 +9,9 @@
 | `unic-langid` | 0.9 | — | BCP-47 解析，`zh-TW`/`zh_HK` 归并规则不自己写 |
 | `thiserror` | 2 | 各处的 `errno` 返回码 | 库边界要有类型化错误 |
 | `clap` | 4 | `local_utl/` 的手写 `argv` 解析 | 子命令、帮助、补全不自己造 |
+| `unicode-width` | 0.2 | `bbs.c`/`io.c` 里的 CJK 宽度判断 | 全角=2 的宽度表有上千码点区间，自己抄必然漏；`unistr` 之类的替代品不需要 |
+| `unicode-segmentation` | 1 | — | 断行必须按 grapheme cluster，emoji/组合符按 `chars()` 切会拆坏；`unicode-width` 只给宽度不给边界 |
 
 待引入（首次使用时登记）：
 
-`tokio`、`bytes`、`crossterm`、`unicode-width`、`unicode-segmentation`、`encoding_rs`、`memchr`、`regex`、`memmap2`、`byteorder`、`walkdir`、`tempfile`、`parking_lot`、`dashmap`、`russh`、`axum`、`askama`、`serde`、`toml`、`time`、`tracing`、`tracing-subscriber`、`argon2`、`des`、`md-5`、`data-encoding`、`flate2`、`anyhow`。
+`tokio`、`bytes`、`crossterm`、`encoding_rs`、`memchr`、`regex`、`memmap2`、`byteorder`、`walkdir`、`tempfile`、`parking_lot`、`dashmap`、`russh`、`axum`、`askama`、`serde`、`toml`、`time`、`tracing`、`tracing-subscriber`、`argon2`、`des`、`md-5`、`data-encoding`、`flate2`、`anyhow`。
