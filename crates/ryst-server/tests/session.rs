@@ -563,6 +563,35 @@ fn last_frame(seen: &str) -> String {
 /// 这是 `docs/tui-style.md` 的可执行部分。**改版式必须同时改这两个文件**，否则这里
 /// 直接红——维护者按约定回滚。`RYST_GOLDEN_UPDATE=1` 时改写黄金文件（只在确认版式
 /// 变更被批准后使用）。
+/// 把 `Dec 26` / `Dec  6` 这种 6 格日期抹成 `XXX XX`。
+///
+/// 日期取的是“现在”，而 CI 跑在 UTC、开发机跑在 `Asia/Shanghai`：
+/// 差 8 小时就足以让同一份代码在两边生成 `Dec 26` / `Dec 27` 两张不一样的屏。
+/// 列宽 6 cell 保持不变，所以版式（列位置）照样被锁。
+fn mask_date(screen: &str) -> String {
+    let chars: Vec<char> = screen.chars().collect();
+    let mut out = String::with_capacity(screen.len());
+    let mut index = 0;
+    while index < chars.len() {
+        let rest = &chars[index..];
+        let looks_like_month = rest.len() >= 6
+            && rest[0].is_ascii_uppercase()
+            && rest[1].is_ascii_lowercase()
+            && rest[2].is_ascii_lowercase()
+            && rest[3] == ' '
+            && (rest[4] == ' ' || rest[4].is_ascii_digit())
+            && rest[5].is_ascii_digit();
+        if looks_like_month {
+            out.push_str("XXX XX");
+            index += 6;
+            continue;
+        }
+        out.push(chars[index]);
+        index += 1;
+    }
+    out
+}
+
 /// 把状态行里的 `时间【Dec 26 16:07:04】` 抹成 `时间【TIME】`：版式要锁，时钟不能锁。
 fn mask_clock(screen: &str) -> String {
     let mut out = String::with_capacity(screen.len());
@@ -701,6 +730,12 @@ async fn style_is_locked() {
     let update = std::env::var("RYST_GOLDEN_UPDATE").is_ok();
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
     std::fs::create_dir_all(&dir).unwrap();
+    let boards = mask_date(&boards);
+    let articles = mask_date(&articles);
+    let reader = mask_date(&reader);
+    let mail = mask_date(&mail);
+    let editor = mask_date(&editor);
+    let chat = mask_date(&chat);
     for (name, screen) in [
         ("board_list.txt", &boards),
         ("article_list.txt", &articles),
