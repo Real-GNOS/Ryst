@@ -16,6 +16,7 @@ fluent-bundle.workspace = true
 ryst-board = { path = "../ryst-board" }
 ryst-mail = { path = "../ryst-mail" }
 ryst-chat = { path = "../ryst-chat" }
+ryst-edit = { path = "../ryst-edit" }
 time.workspace = true
 tokio.workspace = true
 serde.workspace = true

@@ -420,6 +420,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ryst-edit"
+version = "0.1.0"
+dependencies = [
+ "unicode-width",
+]
+
+[[package]]
 name = "ryst-i18n"
 version = "0.1.0"
 dependencies = [
@@ -453,6 +460,7 @@ dependencies = [
  "fluent-bundle",
  "ryst-board",
  "ryst-chat",
+ "ryst-edit",
  "ryst-i18n",
  "ryst-mail",
  "ryst-records",

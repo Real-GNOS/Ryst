@@ -55,14 +55,14 @@ article-deleted = Deleted.
 article-delete-failed = Delete failed: { $error }
 article-delete-denied = You can only delete your own posts.
 article-edit-title = New title (Enter = keep current):
-article-edit-body = Body (a single "." on its own line ends; just "." keeps the old body):
+article-edit-body = Edit the body (Ctrl-Q without changes keeps the old body)
 article-edited = Edited.
 article-edit-failed = Edit failed: { $error }
 article-edit-denied = You can only edit your own posts.
 site-error = Cannot read the site data: { $error }
 enter-hint = Press any key to continue
 post-title = Subject:
-post-body = Body (a single "." ends it):
+post-body = Body editor: Ctrl-W saves and returns, Ctrl-Q aborts, Ctrl-K kills to end of line
 post-ok = Posted, filetime={ $filetime }. Press any key
 post-failed = Post failed: { $error }. Press any key
 post-guest = Guests cannot post. Press any key
@@ -110,3 +110,5 @@ chat-help-r = /r <room>     switch room (1 lobby, 2 cafe, 3 moderators, 4 admins
 chat-help-t = /t <topic>    set this room's topic
 chat-help-d = /d            show the site time
 chat-time = { $time }
+edit-status = 【 】【   】 Ctrl-W save Ctrl-Q abort state [Ins][{ $row },{ $col }] time【{ $time }】
+edit-abort-ask = The body changed. Really abort? (y aborts, any other key keeps editing)

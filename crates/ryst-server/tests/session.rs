@@ -124,6 +124,25 @@ impl Client {
         {}
     }
 
+    /// 把已经到齐的字节全部读进 `seen`，直到 250ms 没有新数据。
+    ///
+    /// 和 [`Client::drain`] 的区别：`drain` 是**丢弃**（只为了把队列读空），这里要
+    /// 留下来给 `last_frame()` 用。测试整屏版式必须用这个，否则拿到的是上一帧。
+    async fn settle(&mut self) {
+        let mut buf = [0u8; 4096];
+        loop {
+            let n = tokio::time::timeout(Duration::from_millis(250), self.stream.read(&mut buf))
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .unwrap_or(0);
+            if n == 0 {
+                break;
+            }
+            self.seen.push_str(&String::from_utf8_lossy(&buf[..n]));
+        }
+    }
+
     /// 丢掉已经收到的内容：接下来只认新帧。
     fn clear(&mut self) {
         self.seen.clear();
@@ -243,7 +262,7 @@ async fn post_from_session_writes_compatible_article() {
     client.expect("标题：").await;
     client.send("新帖标题\r").await;
     client.expect("正文").await;
-    client.send("第一行\r第二行\r.\r").await;
+    client.send("第一行\r第二行\r\x18").await;
     client.expect("已发表").await;
     client.send(" ").await;
     client.expect("测试版：3 篇").await;
@@ -290,7 +309,7 @@ async fn reply_from_reader_keeps_thread() {
     client.expect("标题：").await;
     client.send("\r").await;
     client.expect("正文").await;
-    client.send("回复内容\r.\r").await;
+    client.send("回复内容\r\x18").await;
     client.expect("已发表").await;
     client.send(" ").await;
     client.expect("测试版：3 篇").await;
@@ -422,7 +441,7 @@ async fn mail_send_and_read_from_session() {
     client.expect("标题").await;
     client.send("自寄一封信\r").await;
     client.expect("正文").await;
-    client.send("第一行\r.\r").await;
+    client.send("第一行\r\x18").await;
     client.expect("已寄给 test").await;
 
     // 寄完回到列表：应有 1 封，标题是 GBK 写盘再读出来的。
@@ -480,7 +499,7 @@ async fn mail_reply_and_delete_from_session() {
     writer.expect("标题").await;
     writer.send("原信\r").await;
     writer.expect("正文").await;
-    writer.send("来信内容\r.\r").await;
+    writer.send("来信内容\r\x18").await;
     writer.expect("已寄给 test").await;
 
     let mut reader = Client::connect(addr).await;
@@ -504,7 +523,7 @@ async fn mail_reply_and_delete_from_session() {
     reader.expect("标题").await;
     reader.send("\r").await; // 用默认 Re: 标题
     reader.expect("正文").await;
-    reader.send("回信内容\r.\r").await;
+    reader.send("回信内容\r\x18").await;
     reader.expect("已寄给 test").await;
     reader.send("\r").await;
 
@@ -544,6 +563,29 @@ fn last_frame(seen: &str) -> String {
 /// 这是 `docs/tui-style.md` 的可执行部分。**改版式必须同时改这两个文件**，否则这里
 /// 直接红——维护者按约定回滚。`RYST_GOLDEN_UPDATE=1` 时改写黄金文件（只在确认版式
 /// 变更被批准后使用）。
+/// 把状态行里的 `时间【Dec 26 16:07:04】` 抹成 `时间【TIME】`：版式要锁，时钟不能锁。
+fn mask_clock(screen: &str) -> String {
+    let mut out = String::with_capacity(screen.len());
+    let mut rest = screen;
+    while let Some(at) = rest.find("时间【") {
+        let head = &rest[..at + "时间【".len()];
+        out.push_str(head);
+        let tail = &rest[at + "时间【".len()..];
+        match tail.find('】') {
+            Some(end) => {
+                out.push_str("TIME");
+                rest = &tail[end..];
+            }
+            None => {
+                out.push_str(tail);
+                rest = "";
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn style_is_locked() {
     let dir = tempdir("style");
@@ -588,12 +630,58 @@ async fn style_is_locked() {
     client.expect("标题").await;
     client.send("自寄一封信\r").await;
     client.expect("正文").await;
-    client.send("第一行\r.\r").await;
+    client.send("第一行\r\x18").await;
     client.expect("已寄给 test").await;
     client.send("\r").await;
     client.expect("信箱：1 封").await;
     tokio::time::sleep(Duration::from_millis(120)).await;
     let mail = last_frame(&client.seen);
+
+    // 正文编辑器（`rows - 1` 行正文 + 1 行状态）：标题之后直接进全屏编辑，
+    // 写完两行按一次方向键，状态行就从“提示”切成 `[Ins][行,列]`。
+    // `expect()` 在**累积**的 seen 里找子串，早先那几帧里就有“版面列表（1 个）”，
+    // 所以这一段改用 `drain()` + `last_frame()`：整屏块只有最后一块算数。
+    client.send("q").await;
+    client.settle().await;
+    assert!(
+        last_frame(&client.seen).contains("版面列表（1 个）"),
+        "{}",
+        last_frame(&client.seen)
+    );
+    client.send("1\r").await;
+    client.settle().await;
+    assert!(
+        last_frame(&client.seen).contains("测试版：2 篇"),
+        "{}",
+        last_frame(&client.seen)
+    );
+    client.send("p").await;
+    client.settle().await;
+    assert!(
+        last_frame(&client.seen).contains("标题"),
+        "{}",
+        last_frame(&client.seen)
+    );
+    client.send("锁版式\r").await;
+    client.send("第一行正文\r第二行正文").await;
+    client.send("\x1b[D").await;
+    client.settle().await;
+    let editor = mask_clock(&last_frame(&client.seen));
+    // 放弃这次发帖：脏了要确认，`y` 之后回到文章列表。
+    client.send("\x11").await;
+    client.settle().await;
+    assert!(
+        last_frame(&client.seen).contains("确定放弃"),
+        "{}",
+        last_frame(&client.seen)
+    );
+    client.send("y").await;
+    client.settle().await;
+    assert!(
+        last_frame(&client.seen).contains("测试版：2 篇"),
+        "{}",
+        last_frame(&client.seen)
+    );
 
     // 聊天室：顶栏（房间/话题）、两条分隔线、20 行消息区、`<代号>:` 输入行。
     client.send("q").await;
@@ -618,6 +706,7 @@ async fn style_is_locked() {
         ("article_list.txt", &articles),
         ("reader.txt", &reader),
         ("mail_list.txt", &mail),
+        ("edit.txt", &editor),
         ("chat.txt", &chat),
     ] {
         let path = dir.join(name);
@@ -665,7 +754,7 @@ async fn edit_own_article_from_reader() {
     client.expect("标题").await;
     client.send("旧标题\r").await;
     client.expect("正文").await;
-    client.send("旧正文\r.\r").await;
+    client.send("旧正文\r\x18").await;
     client.expect("已发表").await;
     client.send("\r").await;
     client.expect("测试版：3 篇").await;
@@ -676,7 +765,8 @@ async fn edit_own_article_from_reader() {
     client.expect("新标题").await;
     client.send("新标题\r").await;
     client.expect("保留原正文").await;
-    client.send("换过的正文\r.\r").await;
+    // 编辑器里初始内容就是原文：先回到行首、`Ctrl-K` 清两行，再写新正文。
+    client.send("\x01\x0b\x0b换过的正文\r\x18").await;
     client.expect("已修改").await;
     client.send("\r").await;
     // 回到列表：标题已换，篇数不变（同一条记录原地改）。
@@ -718,7 +808,7 @@ async fn delete_own_article_from_reader() {
     client.expect("标题").await;
     client.send("要删的帖\r").await;
     client.expect("正文").await;
-    client.send("待删正文\r.\r").await;
+    client.send("待删正文\r\x18").await;
     client.expect("已发表").await;
     client.send("\r").await;
     client.expect("测试版：3 篇").await;
@@ -832,7 +922,7 @@ async fn forward_mail_keeps_prefix_and_original_text() {
     client.expect("标题").await;
     client.send("原信\r").await;
     client.expect("正文").await;
-    client.send("原始的正文\r.\r").await;
+    client.send("原始的正文\r\x18").await;
     client.expect("已寄给 test").await;
     client.send("\r").await;
     client.expect("信箱：1 封").await;
@@ -886,7 +976,7 @@ async fn group_send_reaches_every_valid_recipient() {
     client.expect("标题").await;
     client.send("群发信\r").await;
     client.expect("正文").await;
-    client.send("大家好\r.\r").await;
+    client.send("大家好\r\x18").await;
     client.expect("已寄给 2 人").await;
     client.expect("跳过不存在的收信人：nosuch").await;
 
@@ -926,7 +1016,7 @@ async fn recall_replaces_body_with_notice_and_keeps_backup() {
     client.expect("标题").await;
     client.send("等一下就被撤\r").await;
     client.expect("正文").await;
-    client.send("这行会被撤掉\r.\r").await;
+    client.send("这行会被撤掉\r\x18").await;
     client.expect("已寄给 other").await;
     client.send("\r").await;
     client.expect("信箱是空的").await;
@@ -982,7 +1072,7 @@ async fn delete_moves_to_junk_and_j_key_picks_it_back() {
     client.expect("标题").await;
     client.send("丢了又捡\r").await;
     client.expect("正文").await;
-    client.send("正文还在\r.\r").await;
+    client.send("正文还在\r\x18").await;
     client.expect("已寄给 test").await;
     client.send("\r").await;
     client.expect("信箱：1 封").await;

@@ -100,7 +100,16 @@ YTHT 最后一个上游提交是 2014 年前后的 2008-08-23 版快照，`lytsi
   - 会话键位：版面列表 `x` 进聊天室；屏幕骨架（顶栏/分隔线/20 行消息区/输入行）冻结在 `docs/tui-style.md` §6
 - [ ] `ryst-chat`：两人对聊（`talk.c` 的 page 请求）、传话（`sendmsg.c`）、好友（`friendtest.c`）
 - [x] **TUI 版式对齐 YTHT 并锁定**：`docs/tui-style.md` 冻结列位置与标记字符，`ryst-tui::ytht` 实现，`style_is_locked` 用真服务整屏帧对 `tests/golden/*.txt` 逐字节比对（改版式不改规格 → 回滚）
-- [ ] 编辑器 `edit.c` 语义：光标移动、插入/删除、区块标记、粘贴、自动换行（cell 宽度）
+- [x] `ryst-edit`：整屏正文编辑器（`edit.c` 的 `editor()` 语义）
+  - 软折行（`br = 0` 存盘不加 `\n`）、按 cell 宽度折行、Tab 补 8 的倍数
+  - 键位：回车拆行、方向键 / `Ctrl-B F P N`、PgUp/PgDn、Home/End（`Ctrl-A E`）、
+    退格/Del（`Ctrl-D`）跨行合并、`Ctrl-K` 删到行尾、`Ctrl-W`/`Ctrl-X` 存盘、`Ctrl-Q` 放弃
+  - 状态行冻结为 `【 】【   】 Ctrl-W 存盘 Ctrl-Q 放弃 状态 [Ins][行,列] 时间【ctime】`
+    （`docs/tui-style.md` §7、黄金 `edit.txt`）
+  - 接入四处：发帖、回帖、写信（含群发）、读帖页 `E` 改正文（自动剥信头，避免信头被写两遍）
+- [ ] `ryst-edit`：区块选择（`Ctrl-S`/`Ctrl-T`）、粘贴（`Ctrl-Y`/`Ctrl-O`）、
+  剪贴簿 0–7 页（`insertToFile`/`insertFromFile`）、搜索（`ESC S`/`N`）、跳行（`ESC G`）、
+  `ESC B/F/R` 彩色属性、`ESC C` 预览
 
 验收：两个 telnet 会话互相发信、对聊；帖子落盘后能被 YTHT 原程序读出。
 
@@ -131,6 +140,7 @@ YTHT 最后一个上游提交是 2014 年前后的 2008-08-23 版快照，`lytsi
 | `ryst-board` | `boards.c`(1679) `read.c`(1741) `edit.c`(1699) `list.c`(1029) `announce.c`(2409) `bm.c`(1044) | 5,500 | `memchr` `regex` |
 | `ryst-mail` | `mail.c`(1793) | 1,800 | — |
 | `ryst-chat` | `talk.c`(1931) `chat.c`(1070) `sendmsg.c`(972) `friendtest.c`(1174) `comm_lists.c`(797) | 4,000 | `dashmap` `parking_lot` |
+| `ryst-edit` | `edit.c`(1699) | 900 | `unicode-width` |
 | `ryst-admin` | `station.c`(2047) `maintain.c`(2017) `vote.c`(1254) `killer.c`(1800) `xyz.c`(1609) | 4,000 | — |
 | `ryst-wallet` | `moneycenter.c`(7827) | 1,200 | 见下 |
 | `ryst-tui` 之上的适配 | — | — | — |

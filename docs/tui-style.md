@@ -141,7 +141,63 @@ YTHT 表头尾部还有“当前信箱容量 k, 已用空间 k”，Ryst 未接�
 6. **无录音（`/set`）、无别名（`/alias`）、无 `/s` 传话**：`recflag`、`chat_aliases`、
    `sendmsg` 分别依赖文件录音、别名表与 utmp 广播，M2 不做。
 
-## 7. 与 YTHT 的有意差异（不是 bug，别“修”）
+## 7. 正文编辑器（`src/edit.c` 的 `editor()`）
+
+原版是全屏编辑器：`t_lines - 1` 行正文 + 1 行 `editMsgLine()` 状态行，没有标题栏。
+80×24 下逐行：
+
+| 行 | 内容 | 出处 |
+| --- | --- | --- |
+| 0…22 | 正文 23 行，一屏刚好 `rows - 1` 行 | `redraw()` 的 `t_lines - 1` |
+| 23 | 状态行 | `editMsgLine()` |
+
+状态行（去颜色后的骨架，`edit-status`）：
+
+```
+【 】【   】 Ctrl-W 存盘 Ctrl-Q 放弃 状态 [Ins][行,列] 时间【Dec 26 16:07:04】
+```
+
+- `【 】` / `【   】` 是原版的未读信 / 未读 MSG 两盏灯，位置和宽度都留着（恒空）。
+- `Ctrl-Q 求救` 原版就是这四个字；Ryst 换成了真正会发生的 `Ctrl-W 存盘` 与
+  `Ctrl-Q 放弃`（见差异 3）。
+- `[Ins]` 是插入模式（原版 `overwrite` 为假时就是 `Ins`，Ryst 不实现改写模式）。
+- `[行,列]` 从 1 数，**列是字符下标**不是显示列（原版也是 `edit->col + 1`）。
+- `时间【…】` 是 `ctime()` 的前 16 个字符（`Dec 26 16:07:04`）。
+
+软折行（reflow）：一行按**显示宽度**折成多行，`br` 为假的折行**存盘时不加** `
+`。
+所以存回去的字节和用户看到的段落一致，不会被硬折行打断。
+
+键位（`doEdit()` / `doEditKey()`）：
+
+| 键 | 动作 |
+| --- | --- |
+| 回车 | 拆行（`br = 1`） |
+| ← → ↑ ↓、`Ctrl-B F P N` | 移动 |
+| PgUp / PgDn | 翻一屏（`rows` 行） |
+| Home / End、`Ctrl-A E` | 行首 / 行尾 |
+| 退格 / Del / `Ctrl-D` | 删字；行首退格与上一行合并，行尾 Del 与下一行合并 |
+| `Ctrl-K` | 删到行尾 |
+| Tab | 补到下一个 8 的倍数 |
+| `Ctrl-W` / `Ctrl-X` | 存盘返回（原版 `doEdit()` 的两个出口） |
+| `Ctrl-Q` | 放弃（脏了先问 `edit-abort-ask`） |
+
+**与 YTHT 的差异**：
+
+1. **没有 `Ctrl-Y O G S T` 与剪贴簿**：`insertToFile`/`insertFromFile`（0–7 页剪贴簿）、
+   区块选择（`Ctrl-S` 起、`Ctrl-T` 止）、搜索（`ESC S`/`N`）、跳行（`ESC G`）、
+   `ESC B/F/R` 彩色属性、`ESC C` 预览，M2 不做，见 `ROADMAP.md`。
+2. **`ESC` 不接命令**：原版 `ESC` 是命令前缀（`doEditESCKey()` 的 C/B/F/R/Q/D/E/I/S/N/G），
+   这里单独按 `ESC` 是空操作；方向键的 `ESC [ A` 一类序列照常识别。
+3. **`Ctrl-Q 求救` 换成`Ctrl-W 存盘`**：原版 `Ctrl-Q` 是丢给 `editMsgLine()` 的“求救”
+   提示位（重新探信/探 MSG），这里 `Ctrl-Q` 是放弃编辑，状态行如实写出来。
+4. **不显示光标**：原版用 `move()` 把光标放到 `[linecur, colcur]`；Ryst 的整屏重绘不带
+   ANSI 定位（版式锁定按行比对），光标位置由状态行 `[行,列]` 表达。
+5. **报头在编辑器外**：`write_header()`（`发信人/标  题/发信站`、邮件版 `寄信人/来  源`）
+   由 `ryst_board`/`ryst-mail` 写，编辑器只碰正文。原版是编辑器退出后 `write_file()`
+   调 `write_header()` 补上，效果相同。
+
+## 8. 与 YTHT 的有意差异（不是 bug，别“修”）
 
 1. **无 SGR 颜色**：YTHT 用 `\033[1;44m` 一类底色高亮表头与未读，Ryst 只有列宽与字符一致。
    上色属于后续统一调色板，单独一次版式变更。
@@ -153,7 +209,7 @@ YTHT 表头尾部还有“当前信箱容量 k, 已用空间 k”，Ryst 未接�
    列宽照留。
 5. **日期按本地时区**：`time` crate 的 `UtcOffset::current_local_offset()`，取不到时退 UTC。
 
-## 8. 黄金快照
+## 9. 黄金快照
 
 `crates/ryst-server/tests/golden/`：
 
@@ -164,6 +220,10 @@ YTHT 表头尾部还有“当前信箱容量 k, 已用空间 k”，Ryst 未接�
 | `reader.txt` | 读帖页第一屏 |
 | `mail_list.txt` | 信箱列表（1 封未读） |
 | `chat.txt` | 聊天室（1 人、一个话题、一句发言） |
+| `edit.txt` | 正文编辑器（两行正文 + 状态行，时钟抹成 `TIME`） |
+
+编辑器那一帧的状态行带 `ctime()`，比对前用 `mask_clock()` 把 `时间【…】` 抹成
+`时间【TIME】`：版式要锁，时钟不能锁。
 
 测试 `style_is_locked` 用真 TCP、真 `.PASSWDS`/`.BOARDS`/`.DIR` 起服务，抓最后一帧整屏
 （`ESC[H ESC[2J` 起到 24 行）逐字节比对。屏幕任何一格变了就是红。

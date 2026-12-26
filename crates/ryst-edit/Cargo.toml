@@ -1,0 +1,11 @@
+[package]
+name = "ryst-edit"
+description = "整屏文章编辑器：YTHT src/edit.c 的 modeline/软折行/键位语义（无 IO）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+unicode-width.workspace = true

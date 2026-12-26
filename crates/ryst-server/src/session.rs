@@ -144,8 +144,12 @@ pub struct SessionText {
     pub banner_fallback: String,
     /// 标题提示。
     pub post_title: String,
-    /// 正文提示。
+    /// 正文编辑器第一帧的状态行提示。
     pub post_body: String,
+    /// 编辑器状态行模板，`{row}` / `{col}` / `{time}`。
+    pub edit_status: String,
+    /// 编辑器放弃确认。
+    pub edit_abort_ask: String,
     /// 发帖成功模板，`{filetime}`。
     pub post_ok: String,
     /// 发帖失败模板，`{error}`。
@@ -256,6 +260,15 @@ impl SessionText {
             banner_fallback: i18n.text(crate::BANNER_FALLBACK_KEY, None),
             post_title: i18n.text("post-title", None),
             post_body: i18n.text("post-body", None),
+            edit_status: i18n.text(
+                "edit-status",
+                Some(&args(&[
+                    ("row", "{row}"),
+                    ("col", "{col}"),
+                    ("time", "{time}"),
+                ])),
+            ),
+            edit_abort_ask: i18n.text("edit-abort-ask", None),
             post_ok: i18n.text("post-ok", Some(&placeholder("filetime"))),
             post_failed: i18n.text("post-failed", Some(&placeholder("error"))),
             post_guest: i18n.text("post-guest", None),
@@ -1460,21 +1473,11 @@ where
         typed.trim().to_owned()
     };
 
-    conn.draw(std::slice::from_ref(&text.post_body)).await?;
-    let mut body = String::new();
-    loop {
-        let Some(line) = conn.read_line(true).await? else {
-            return Ok(());
-        };
-        let line = String::from_utf8_lossy(&line).into_owned();
-        let line = line.trim_end_matches('\r');
-        if line.trim() == "." {
-            break;
-        }
-        body.push_str(line);
-        body.push('\n');
-    }
-    let body = format!("{body}{quoted}");
+    // 引文直接铺进编辑器：用户在上面写，写不写、删不删都由他自己定。
+    let Some(body) = read_body(conn, text, &quoted, &text.post_body).await? else {
+        return Ok(());
+    };
+    let body = ensure_trailing_newline(body);
 
     let mailbox = ryst_mail::Mailbox::new(site.root(), &to);
     let message = match mailbox.send(&user.userid, &user.nick, &title, &body, &info.name, false) {
@@ -1563,20 +1566,10 @@ where
         return Ok(());
     }
 
-    conn.draw(std::slice::from_ref(&text.post_body)).await?;
-    let mut body = String::new();
-    loop {
-        let Some(line) = conn.read_line(true).await? else {
-            return Ok(());
-        };
-        let line = String::from_utf8_lossy(&line).into_owned();
-        let line = line.trim_end_matches('\r');
-        if line.trim() == "." {
-            break;
-        }
-        body.push_str(line);
-        body.push('\n');
-    }
+    let Some(body) = read_body(conn, text, "", &text.post_body).await? else {
+        return Ok(());
+    };
+    let body = ensure_trailing_newline(body);
 
     let mut messages = Vec::new();
     if targets.len() == 1 {
@@ -1905,21 +1898,14 @@ where
             } else {
                 typed
             };
-            conn.draw(std::slice::from_ref(&text.article_edit_body))
-                .await?;
-            let mut new_body = String::new();
-            loop {
-                let Some(line) = conn.read_line(true).await? else {
-                    return Ok(ReaderOutcome::Quit);
-                };
-                let line = String::from_utf8_lossy(&line);
-                let line = line.trim_end_matches('\r');
-                if line.trim() == "." {
-                    break;
-                }
-                new_body.push_str(line);
-                new_body.push('\n');
-            }
+            // `body_text()` 给的是整份文件（含信头三行 + 空行）；编辑器只该看见正文，
+            // 否则存盘时 `Board::edit()` 会把信头当成正文再写一遍（踩过）。
+            let plain = strip_post_header(&body);
+            let Some(edited_body) = read_body(conn, text, &plain, &text.article_edit_body).await?
+            else {
+                return Ok(ReaderOutcome::Changed);
+            };
+            let mut new_body = ensure_trailing_newline(edited_body);
             if new_body.is_empty() {
                 new_body = body.clone();
             }
@@ -1965,6 +1951,222 @@ where
 
 /// 发帖交互：标题 + 多行正文（单独一行 `.` 结束），成功后写盘并给回执。
 #[allow(clippy::too_many_arguments)]
+/// 编辑器读键的结果。
+enum Input {
+    /// 一个语义键。
+    Key(ryst_edit::Key),
+    /// 不认识的键（单独 ESC、未映射的功能键）。
+    Ignore,
+    /// 对端断开。
+    Eof,
+}
+
+/// 从字节流读一个键（`edit.c` 的 `igetkey()` + `doEdit()` 的键位表）。
+async fn read_key<S>(conn: &mut Conn<S>) -> io::Result<Input>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let Some(first) = conn.read_byte().await? else {
+        return Ok(Input::Eof);
+    };
+    match first {
+        0x1b => read_escape(conn).await,
+        b'\r' | b'\n' => {
+            // telnet 的 CR LF 会带一个多余的 `\n`：不吞掉就等于按了两次回车。
+            conn.eat_line_tail();
+            Ok(Input::Key(ryst_edit::Key::Enter))
+        }
+        0x7f | 0x08 => Ok(Input::Key(ryst_edit::Key::Backspace)),
+        0x09 => Ok(Input::Key(ryst_edit::Key::Char('\t'))),
+        0x01 => Ok(Input::Key(ryst_edit::Key::Home)),
+        0x02 => Ok(Input::Key(ryst_edit::Key::Left)),
+        0x04 => Ok(Input::Key(ryst_edit::Key::Delete)),
+        0x05 => Ok(Input::Key(ryst_edit::Key::End)),
+        0x06 => Ok(Input::Key(ryst_edit::Key::Right)),
+        0x0b => Ok(Input::Key(ryst_edit::Key::KillToEnd)),
+        0x0e => Ok(Input::Key(ryst_edit::Key::Down)),
+        0x10 => Ok(Input::Key(ryst_edit::Key::Up)),
+        0x11 => Ok(Input::Key(ryst_edit::Key::Abort)),
+        0x17 | 0x18 => Ok(Input::Key(ryst_edit::Key::Save)),
+        byte if byte < 0x20 => Ok(Input::Ignore),
+        byte => read_char(conn, byte).await,
+    }
+}
+
+/// 把多字节 UTF-8 收齐，翻成一个字符。
+async fn read_char<S>(conn: &mut Conn<S>, first: u8) -> io::Result<Input>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let need = match first {
+        0xc0..=0xdf => 2,
+        0xe0..=0xef => 3,
+        0xf0..=0xf7 => 4,
+        _ => 1,
+    };
+    let mut bytes = vec![first];
+    while bytes.len() < need {
+        match conn.read_byte().await? {
+            Some(byte) => bytes.push(byte),
+            None => break,
+        }
+    }
+    match String::from_utf8_lossy(&bytes).chars().next() {
+        Some(ch) => Ok(Input::Key(ryst_edit::Key::Char(ch))),
+        None => Ok(Input::Ignore),
+    }
+}
+
+/// 解析 `ESC [ …` / `ESC O …`：方向键、Home/End、PgUp/PgDn、Delete。
+///
+/// 只有一个 `ESC` 时立刻返回 `Ignore`（原版的 `ESC` 是命令前缀，这里不接命令）。
+async fn read_escape<S>(conn: &mut Conn<S>) -> io::Result<Input>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let mut buf = Vec::new();
+    loop {
+        let byte = match tokio::time::timeout(Duration::from_millis(40), conn.read_byte()).await {
+            Ok(Ok(Some(byte))) => byte,
+            Ok(Ok(None)) => return Ok(Input::Eof),
+            Ok(Err(error)) => return Err(error),
+            // 40ms 内没有后续字节：就是单按 ESC。
+            Err(_) => return Ok(Input::Ignore),
+        };
+        buf.push(byte);
+        let last = *buf.last().unwrap_or(&0);
+        // `ESC [ 5 ~` 这类以 `~` 结尾，`ESC [ A` 这类以字母结尾，`ESC O A` 只有两字节。
+        if buf.first() == Some(&b'O')
+            || last.is_ascii_alphabetic()
+            || last == b'~'
+            || buf.len() >= 8
+        {
+            break;
+        }
+    }
+    let letters: Vec<u8> = buf
+        .iter()
+        .copied()
+        .filter(u8::is_ascii_alphabetic)
+        .collect();
+    let key = match letters.first() {
+        Some(b'A') => Some(ryst_edit::Key::Up),
+        Some(b'B') => Some(ryst_edit::Key::Down),
+        Some(b'C') => Some(ryst_edit::Key::Right),
+        Some(b'D') => Some(ryst_edit::Key::Left),
+        Some(b'H') => Some(ryst_edit::Key::Home),
+        Some(b'F') => Some(ryst_edit::Key::End),
+        _ => match buf.first() {
+            Some(b'1') => Some(ryst_edit::Key::Home),
+            Some(b'3') => Some(ryst_edit::Key::Delete),
+            Some(b'4') => Some(ryst_edit::Key::End),
+            Some(b'5') => Some(ryst_edit::Key::PageUp),
+            Some(b'6') => Some(ryst_edit::Key::PageDown),
+            _ => None,
+        },
+    };
+    Ok(key.map_or(Input::Ignore, Input::Key))
+}
+
+/// 今天的 `ctime()` 片段：`Dec 26 15:18:29`（星期和年份都不要，和原版状态行同宽）。
+fn ctime_clock() -> String {
+    let now = time::OffsetDateTime::now_local().unwrap_or_else(|_| time::OffsetDateTime::now_utc());
+    let format = time::macros::format_description!(
+        "[month repr:short] [day padding:space] [hour]:[minute]:[second]"
+    );
+    now.format(&format).unwrap_or_default()
+}
+
+/// 正文编辑器（`edit.c` 的 `editor()`）：进来读屏，`Ctrl-W`/`Ctrl-X` 存盘返回。
+///
+/// `initial` 是带进编辑器的初始正文（改帖、回信带引文都用得上）；`hint` 只画在第一帧
+/// 的状态行上，之后状态行显示 `[行,列]`。
+async fn read_body<S>(
+    conn: &mut Conn<S>,
+    text: &SessionText,
+    initial: &str,
+    hint: &str,
+) -> io::Result<Option<String>>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let cols = conn.cols;
+    let rows = editor_rows(conn.rows);
+    let mut editor = ryst_edit::Editor::new(initial, cols, rows);
+    let mut first_frame = true;
+    loop {
+        editor.follow_cursor();
+        let status = if first_frame {
+            hint.to_owned()
+        } else {
+            let (row, col) = editor.cursor();
+            text.fill(
+                &text.edit_status,
+                &[
+                    ("row", &row.to_string()),
+                    ("col", &col.to_string()),
+                    ("time", &ctime_clock()),
+                ],
+            )
+        };
+        first_frame = false;
+        let frame = editor.view(&status);
+        conn.draw(&frame).await?;
+        match read_key(conn).await? {
+            Input::Eof => return Ok(None),
+            Input::Ignore => {}
+            Input::Key(key) => match editor.handle(key) {
+                ryst_edit::Action::Continue => {}
+                ryst_edit::Action::Save => return Ok(Some(editor.text())),
+                ryst_edit::Action::Abort => {
+                    if !editor.dirty() {
+                        return Ok(None);
+                    }
+                    conn.draw(std::slice::from_ref(&text.edit_abort_ask))
+                        .await?;
+                    match read_key(conn).await? {
+                        Input::Key(ryst_edit::Key::Char('y' | 'Y')) | Input::Eof => {
+                            return Ok(None);
+                        }
+                        _ => {}
+                    }
+                }
+            },
+        }
+    }
+}
+
+/// 去掉文章文件开头的信头（`发信人:`/`寄件人:` 三行 + 一个空行）。
+///
+/// 不是文章文件（没这两行开头）就原样返回，宁可不剥也不猜。
+fn strip_post_header(text: &str) -> String {
+    if !(text.starts_with("发信人:") || text.starts_with("寄信人:")) {
+        return text.to_owned();
+    }
+    let mut rest = text;
+    for _ in 0..3 {
+        match rest.find('\n') {
+            Some(at) => rest = &rest[at + 1..],
+            None => return text.to_owned(),
+        }
+    }
+    rest.strip_prefix('\n').unwrap_or(rest).to_owned()
+}
+
+/// 正文存盘统一以 `\n` 结尾（原版每行都带换行，最后一行也不例外）。
+fn ensure_trailing_newline(body: String) -> String {
+    if body.is_empty() || body.ends_with('\n') {
+        body
+    } else {
+        format!("{body}\n")
+    }
+}
+
+/// 编辑器正文区行数（状态行占一行）。
+fn editor_rows(rows: usize) -> usize {
+    rows.saturating_sub(1).max(1)
+}
+
 async fn compose_and_post<S>(
     conn: &mut Conn<S>,
     board: &ryst_board::Board,
@@ -1995,20 +2197,10 @@ where
         }
     }
 
-    conn.draw(std::slice::from_ref(&text.post_body)).await?;
-    let mut body = String::new();
-    loop {
-        let Some(line) = conn.read_line(true).await? else {
-            return Ok(None);
-        };
-        let line = String::from_utf8_lossy(&line).into_owned();
-        let line = line.trim_end_matches('\r');
-        if line.trim() == "." {
-            break;
-        }
-        body.push_str(line);
-        body.push('\n');
-    }
+    let Some(body) = read_body(conn, text, "", &text.post_body).await? else {
+        return Ok(None);
+    };
+    let body = ensure_trailing_newline(body);
 
     let posted = board.post(&ryst_board::Post {
         author: &user.userid,
