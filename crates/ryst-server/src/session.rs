@@ -1263,6 +1263,7 @@ where
     let Some(user) = login(&mut conn, &site, &text, true, &from).await? else {
         return Ok(());
     };
+    let login_start = time::OffsetDateTime::now_utc().unix_timestamp();
     let display = if user.guest {
         text.guest_name.clone()
     } else {
@@ -1295,8 +1296,57 @@ where
     board_loop(&mut conn, &site, &text, &user, &info, hub, talks).await?;
     talks.lock().await.leave(&user.userid);
 
-    let bye = text.fill(&text.goodbye, &[("user", &display)]);
-    conn.draw(&[bye]).await?;
+    // `Q_Goodbye()`：先放离站画面（自己的 `notes`/`logout`，退到全站 `etc/logout`），
+    // 等一个键，再把本次在线时间累进 `stay`、记 `lastlogout`。站上没有画面文件时
+    // 才退回那句一行的「再见」。
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let record = if user.guest {
+        None
+    } else {
+        PasswdFile::open(site.root().join(".PASSWDS"))
+            .ok()
+            .and_then(|file| {
+                let index = find_user(&file, user.userid.as_bytes())?;
+                file.get(index).ok()
+            })
+    };
+    let exp_name = text
+        .exp_levels
+        .get(user.level as usize)
+        .cloned()
+        .unwrap_or_default();
+    match crate::goodbye::pick(&crate::goodbye::Screen {
+        root: site.root(),
+        userid: &user.userid,
+        guest: user.guest,
+        record: record.as_ref(),
+        exp_name: &exp_name,
+        bbs_name: &info.name,
+        now,
+        login_start,
+    }) {
+        Some(lines) => {
+            conn.draw(&lines).await?;
+            let _ = conn.read_byte().await?;
+        }
+        None => {
+            let bye = text.fill(&text.goodbye, &[("user", &display)]);
+            conn.draw(&[bye]).await?;
+        }
+    }
+    if let Some(record) = record.as_ref() {
+        if let Ok(mut file) = PasswdFile::open(site.root().join(".PASSWDS")) {
+            if let Some(index) = find_user(&file, record.userid.as_bytes()) {
+                if let Ok(mut latest) = file.get(index) {
+                    latest.stay += (now - record.lastlogin).max(0);
+                    latest.lastlogout = now;
+                    if file.set(index, &latest).is_ok() {
+                        let _ = file.save();
+                    }
+                }
+            }
+        }
+    }
     let _ = conn.stream.shutdown().await;
     Ok(())
 }

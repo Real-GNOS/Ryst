@@ -2947,3 +2947,69 @@ async fn vote_limited_and_limitip_gate_voters() {
     me.send("1\r").await;
     me.expect("从穿梭站连来").await;
 }
+
+/// 退出时若有 `etc/logout`，打的是它，并且 `$tag` 被替换成这个人的数据。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn quit_screen_comes_from_etc_logout_and_substitutes_variables() {
+    let dir = tempdir("bye-notes");
+    let bbshome = fixture(&dir, 0x0b0b_0001, false);
+    std::fs::create_dir_all(bbshome.join("etc")).unwrap();
+    std::fs::write(
+        bbshome.join("etc/logout"),
+        "站务留言：$userid 慢走\n本站在线 $stay 分钟\n".as_bytes(),
+    )
+    .unwrap();
+    let (addr, listener) = start(&dir, bbshome).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut client = Client::connect(addr).await;
+    client.expect("测试站").await;
+    client.login("test", "secret").await;
+    client.expect("版面列表").await;
+    client.send("q").await;
+    client.expect("站务留言：test").await;
+    client.expect("慢走").await;
+    // 单段文件不会有 `@logout@` 轮换，第一次退出就是这一段。
+    client.expect("本站在线").await;
+}
+
+/// 多段 `etc/logout` 按进站次数轮换：第一次进站看第 2 段，第二次看第 1 段。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn quit_screen_rotates_sections_by_login_count() {
+    let dir = tempdir("bye-rotate");
+    let bbshome = fixture(&dir, 0x0b0b_0002, false);
+    std::fs::create_dir_all(bbshome.join("etc")).unwrap();
+    std::fs::write(
+        bbshome.join("etc/logout"),
+        "第一屏\n@logout@\n第二屏\n".as_bytes(),
+    )
+    .unwrap();
+    let (addr, listener) = start(&dir, bbshome).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut first = Client::connect(addr).await;
+    first.expect("测试站").await;
+    first.login("test", "secret").await;
+    first.expect("版面列表").await;
+    first.send("q").await;
+    // numlogins 已经是 1：1 % 2 + 1 = 2。
+    first.expect("第二屏").await;
+
+    let mut second = Client::connect(addr).await;
+    second.expect("测试站").await;
+    second.login("test", "secret").await;
+    second.expect("版面列表").await;
+    second.send("q").await;
+    // numlogins 已经是 2：2 % 2 + 1 = 1。
+    second.expect("第一屏").await;
+}

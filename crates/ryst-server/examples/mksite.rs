@@ -150,6 +150,21 @@ fn build(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
         gbk("\n  欢迎光临 Ryst 演示站（新进站画面）。\n\n  这条来自 etc/Welcome2。\n\n"),
     )?;
 
+    // ---- 离站画面：`etc/logout`，`@logout@` 分行。退出时按进站次数轮换 ----
+    std::fs::write(
+        bbshome.join("etc/logout"),
+        gbk(concat!(
+            "\n  再见，$userid（$username）。\n",
+            "\n  你在本站在线 $stay 分钟，累计 $alltime。\n",
+            "\n  注册于 $rgtday，经验 $exp（$cexp）。\n",
+            "\n  按任意键离开。\n",
+            "@logout@\n",
+            "\n  $userid，下次再来。\n",
+            "\n  本站开站自 $bbsname。\n",
+            "\n  按任意键离开。\n",
+        )),
+    )?;
+
     // ---- 配置文件 ----
     std::fs::write(
         root.join("config"),

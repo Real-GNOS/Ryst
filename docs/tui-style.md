@@ -407,3 +407,24 @@ if byte == b'\r' { self.pending_cr = true; }
 回归测试见 `tests/session.rs::crlf_input_from_real_telnet_does_not_desync` 与
 `crlf_registration_completes_in_one_pass`——这两个用例故意用 `\r\n` 结尾，
 旧测试全用 `\r`，所以这个 bug 藏了很久。
+
+## 14. 离站画面（`Q_Goodbye()`）
+
+退出站点时不是一行「再见」，而是整屏画面，来源三级优先：
+
+1. `~/notes`（用户设了 `DEF_OUTNOTE` 0o100000）——不分段，整份全显；
+2. `~/logout`（用户设了 `DEF_LOGOUT` 0o400000）——按 `@logout@` / `@login@` 分段；
+3. 全站 `<bbshome>/etc/logout`——同样分段。
+
+段数 = 标记行数 + 1，取第 `numlogins % 段数 + 1` 段（段数为 1 时固定第 1 段），
+跟原版 `countlogouts()` / `user_display()` 一致；标记行本身不显示。
+
+版式约束（属于锁定范围，改需同改 `docs/tui-style.md` + 实现 + golden）：
+
+- 画面就是 `Conn::draw` 的一屏，**不加边框、不加提示行**，行内容完全来自站点文件；
+- `$tag` 替换**不带结尾 `$`**（原版格式），值按 **cell 宽度**右补空格到 tag 名长度，
+  值比 tag 长就原样不截断（原版 `%-*.*s` 的宽度就是 tag 名长度，列对齐全靠它）；
+- 认不出的 `$` 原样输出，不吞字符；
+- 打完后等一个键（`read_byte`），然后才写 `stay`/`lastlogout`。
+
+站上没有任何离站画面文件时，才退回一行 `<goodbye>再见，{user}。</goodbye>`。
