@@ -172,6 +172,26 @@ pub struct SessionText {
     pub reg_ok: String,
     /// 注册失败。
     pub reg_failed: String,
+    /// `mode-*` 的译文表（在线表的“动态”列用，key 是 Fluent id）。
+    pub mode_names: std::collections::HashMap<String, String>,
+    /// 使用者列表标题。
+    pub userlist_title: String,
+    /// 使用者列表列标题：编号。
+    pub userlist_col_index: String,
+    /// 使用者列表列标题：代号。
+    pub userlist_col_userid: String,
+    /// 使用者列表列标题：昵称。
+    pub userlist_col_nick: String,
+    /// 使用者列表列标题：来自。
+    pub userlist_col_from: String,
+    /// 使用者列表列标题：动态。
+    pub userlist_col_mode: String,
+    /// 使用者列表列标题：时间。
+    pub userlist_col_idle: String,
+    /// 没人在线。
+    pub userlist_empty: String,
+    /// 使用者列表提示行，`{page}` / `{pages}`。
+    pub userlist_hint: String,
     /// 没有发帖权限。
     pub post_denied: String,
     /// 版面发文数到上限。
@@ -274,7 +294,63 @@ pub struct SessionText {
     pub mail_delete_failed: String,
 }
 
+/// 把 `mode-*` 全取出来做一张表：在线表的“动态”列是运行期才决定用哪一条。
+fn mode_names(i18n: &I18n) -> std::collections::HashMap<String, String> {
+    const IDS: [&str; 37] = [
+        "mode-idle",
+        "mode-talk",
+        "mode-new",
+        "mode-readnew",
+        "mode-posting",
+        "mode-mail",
+        "mode-lausers",
+        "mode-lusers",
+        "mode-smail",
+        "mode-rmail",
+        "mode-mmenu",
+        "mode-tmenu",
+        "mode-xmenu",
+        "mode-reading",
+        "mode-page",
+        "mode-admin",
+        "mode-readbrd",
+        "mode-select",
+        "mode-login",
+        "mode-monitor",
+        "mode-chat1",
+        "mode-chat2",
+        "mode-chat3",
+        "mode-chat4",
+        "mode-query",
+        "mode-voting",
+        "mode-ircchat",
+        "mode-bbsnet",
+        "mode-digest",
+        "mode-friend",
+        "mode-dict",
+        "mode-lockscreen",
+        "mode-msg",
+        "mode-edit",
+        "mode-editann",
+        "mode-userdef",
+        "mode-unknown",
+    ];
+    IDS.iter()
+        .map(|id| ((*id).to_owned(), i18n.text(id, None)))
+        .collect()
+}
+
 impl SessionText {
+    /// 某条 `mode-*` 的译文；表里没有就退回 `mode-unknown`。
+    #[must_use]
+    pub fn mode_text(&self, id: &str) -> String {
+        self.mode_names
+            .get(id)
+            .or_else(|| self.mode_names.get("mode-unknown"))
+            .cloned()
+            .unwrap_or_default()
+    }
+
     /// 从已加载的 i18n 渲染一份（每进程一次）。
     #[must_use]
     pub fn from_i18n(i18n: &I18n) -> Self {
@@ -389,6 +465,16 @@ impl SessionText {
             reg_mismatch: i18n.text("reg-mismatch", None),
             reg_ok: i18n.text("reg-ok", Some(&placeholder("user"))),
             reg_failed: i18n.text("reg-failed", Some(&placeholder("error"))),
+            mode_names: mode_names(i18n),
+            userlist_title: i18n.text("userlist-title", None),
+            userlist_col_index: i18n.text("userlist-col-index", None),
+            userlist_col_userid: i18n.text("userlist-col-userid", None),
+            userlist_col_nick: i18n.text("userlist-col-nick", None),
+            userlist_col_from: i18n.text("userlist-col-from", None),
+            userlist_col_mode: i18n.text("userlist-col-mode", None),
+            userlist_col_idle: i18n.text("userlist-col-idle", None),
+            userlist_empty: i18n.text("userlist-empty", None),
+            userlist_hint: i18n.text("userlist-hint", Some(&placeholders(&["page", "pages"]))),
             post_denied: i18n.text("post-denied", None),
             post_board_full: i18n.text("post-board-full", Some(&placeholder("count"))),
             post_title: i18n.text("post-title", None),
@@ -497,9 +583,25 @@ fn placeholder(name: &'static str) -> fluent_bundle::FluentArgs<'static> {
         "port" => "{port}",
         "last" => "{last}",
         "level" => "{level}",
+        "page" => "{page}",
+        "pages" => "{pages}",
         _ => "{value}",
     };
     args(&[(name, literal)])
+}
+
+/// 一次预置多个占位符（`userlist-hint` 同时要 `{ $page }` 和 `{ $pages }`）。
+fn placeholders(names: &[&'static str]) -> fluent_bundle::FluentArgs<'static> {
+    let mut args = fluent_bundle::FluentArgs::new();
+    for name in names {
+        let literal: &'static str = match *name {
+            "page" => "{page}",
+            "pages" => "{pages}",
+            _ => "{value}",
+        };
+        args.set(*name, literal);
+    }
+    args
 }
 
 fn args(pairs: &[(&'static str, &'static str)]) -> fluent_bundle::FluentArgs<'static> {
@@ -689,18 +791,32 @@ pub struct SiteInfo {
 }
 
 /// 一个连接的完整生命周期。`banner` 是按 mtime 热重读的登录标语。
+/// 全站共享状态：聊天室 [`ryst_chat::Hub`] + 在线表 [`ryst_chat::talk::Talks`]。
+///
+/// 原版这两样都在 SysV 共享内存（`bbsinfo.utmpshm`）里，跨进程；Ryst 由 `ryst serve`
+/// 一个进程持有，`ryst servchat` 是另一套（见 `docs/chatd.md` §4）。
+#[derive(Clone)]
+pub struct Shared {
+    /// 聊天室。
+    pub hub: std::sync::Arc<tokio::sync::Mutex<ryst_chat::Hub>>,
+    /// 在线表 + 对聊配对。
+    pub talks: std::sync::Arc<tokio::sync::Mutex<ryst_chat::talk::Talks>>,
+}
+
 pub async fn run_session<S>(
     stream: S,
+    from: String,
     site: Site,
     text: SessionText,
     mut banner: Banner,
     info: SiteInfo,
-    hub: std::sync::Arc<tokio::sync::Mutex<ryst_chat::Hub>>,
-    talks: std::sync::Arc<tokio::sync::Mutex<ryst_chat::talk::Talks>>,
+    shared: Shared,
 ) -> io::Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
+    let hub = &shared.hub;
+    let talks = &shared.talks;
     let mut conn = Conn::new(stream);
     conn.stream.write_all(&conn.codec.greeting()).await?;
     // 给客户端 300ms 把 NAWS/TTYPE 送过来；拿不到就按 80×24。
@@ -744,9 +860,14 @@ where
         } else {
             user.nick.clone()
         };
-        talks.lock().await.enter(&user.userid, &nick);
+        talks.lock().await.enter(
+            &user.userid,
+            &nick,
+            &from,
+            time::OffsetDateTime::now_utc().unix_timestamp(),
+        );
     }
-    board_loop(&mut conn, &site, &text, &user, &info, &hub, &talks).await?;
+    board_loop(&mut conn, &site, &text, &user, &info, hub, talks).await?;
     talks.lock().await.leave(&user.userid);
 
     let bye = text.fill(&text.goodbye, &[("user", &display)]);
@@ -1089,6 +1210,10 @@ where
         // 大写 `W` 是「观看进站画面」（`bbs.c` 的 `Welcome()`）；小写留给使用者列表。
         if entry == "W" {
             crate::welcome::show_menu(conn, site.root(), text).await?;
+            continue;
+        }
+        if entry == "w" {
+            user_list(conn, site, text, user, talks).await?;
             continue;
         }
         let Ok(choice) = entry.parse::<usize>() else {
@@ -2737,6 +2862,8 @@ where
                 b'q' | b'Q' if line.is_empty() => return Ok(ListInput::Line(vec![b'q'])),
                 b'p' | b'P' if line.is_empty() => return Ok(ListInput::Line(vec![b'p'])),
                 b'W' if line.is_empty() => return Ok(ListInput::Line(vec![b'W'])),
+                // 小写 `w` = 环顾四方，原版也是单键。
+                b'w' if line.is_empty() => return Ok(ListInput::Line(vec![b'w'])),
                 b'\r' | b'\n' => {
                     conn.eat_line_tail();
                     conn.write_str("\r\n").await?;
@@ -3043,4 +3170,154 @@ where
     }
     talks.lock().await.hangup(&user.userid);
     Ok(())
+}
+
+/// 「环顾四方」使用者列表（`list.c` 的 `show_userlist()` / `do_userlist()`）。
+///
+/// 数据源是进程内在线表 [`ryst_chat::talk::Talks`]（原版 `utmpshm` 的等价物）；
+/// 在线表的成员、来源、动态、时间都由每个会话自己上报，`w` 只是读它。
+async fn user_list<S>(
+    conn: &mut Conn<S>,
+    site: &Site,
+    text: &SessionText,
+    user: &SessionUser,
+    talks: &std::sync::Arc<tokio::sync::Mutex<ryst_chat::talk::Talks>>,
+) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let mut page = 0usize;
+    // 好友名单每次进来读一次：`friends` 是磁盘契约，别缓存。
+    let friends =
+        ryst_records::overrides::open_home_file(site.root(), user.userid.as_bytes(), "friends");
+    loop {
+        // 自己现在在看列表。
+        {
+            let now = time::OffsetDateTime::now_utc().unix_timestamp();
+            talks
+                .lock()
+                .await
+                .touch(&user.userid, ryst_chat::mode::LUSERS, now);
+        }
+        let peers = talks.lock().await.online_peers();
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        // 原版 `BBS_PAGESIZE` 是 `t_lines - 4`：标题、空行、列标题、提示行各占一行。
+        let per_page = conn.rows.saturating_sub(4).max(1);
+        let pages = peers.len().div_ceil(per_page).max(1);
+        if page >= pages {
+            page = pages - 1;
+        }
+
+        let mut lines: Vec<String> = Vec::with_capacity(per_page + 4);
+        lines.push(text.userlist_title.clone());
+        lines.push(String::new());
+        lines.push(ryst_tui::ytht::user_header_styled_of(
+            &ryst_tui::ytht::user_header_of(
+                &text.userlist_col_index,
+                &text.userlist_col_userid,
+                &text.userlist_col_nick,
+                &text.userlist_col_from,
+                &text.userlist_col_mode,
+                &text.userlist_col_idle,
+            ),
+        ));
+        for (offset, peer) in peers
+            .iter()
+            .skip(page * per_page)
+            .take(per_page)
+            .enumerate()
+        {
+            let friend = friends
+                .as_ref()
+                .is_some_and(|file| file.contains(peer.userid.as_bytes()));
+            // `pagerchar()` / `msgchar()`：没关呼叫器就是空格，好友才有 `O`。
+            let pager = if peer_pager(talks, &peer.userid).await & ryst_chat::talk::ALL_PAGER != 0 {
+                ' '
+            } else if friend {
+                'O'
+            } else {
+                '*'
+            };
+            let msg = if peer_pager(talks, &peer.userid).await & ryst_chat::talk::ALLMSG_PAGER != 0
+            {
+                ' '
+            } else if friend {
+                'O'
+            } else {
+                '*'
+            };
+            let mode = text.mode_text(ryst_chat::mode::type_id(peer.mode));
+            lines.push(
+                ryst_tui::ytht::UserRow {
+                    index: page * per_page + offset + 1,
+                    userid: &peer.userid,
+                    nick: &peer.nick,
+                    from: &peer.from,
+                    friend,
+                    pager,
+                    msg,
+                    mode: &mode,
+                    mode_color: ryst_chat::mode::color(peer.mode),
+                    idle: &idle_text(now - peer.lasttime),
+                }
+                .render_styled(),
+            );
+        }
+        if peers.is_empty() {
+            lines.push(text.userlist_empty.clone());
+        }
+        while lines.len() < conn.rows.saturating_sub(1) {
+            lines.push(String::new());
+        }
+        lines.push(ryst_tui::sgr::paint(
+            ryst_tui::sgr::KEY,
+            &text.fill(
+                &text.userlist_hint,
+                &[
+                    ("page", &(page + 1).to_string()),
+                    ("pages", &pages.to_string()),
+                ],
+            ),
+        ));
+        conn.draw(&lines).await?;
+
+        let line = match read_command_paged(conn, talks, &user.userid).await? {
+            ListInput::Eof => return Ok(()),
+            ListInput::Line(line) => line,
+            ListInput::Page(page) => {
+                answer_page(conn, text, user, talks, &page).await?;
+                continue;
+            }
+        };
+        let input = trim(&line);
+        match input.as_slice() {
+            b"q" | b"Q" => return Ok(()),
+            b"" => page = (page + 1) % pages,
+            _ => {}
+        }
+    }
+}
+
+/// 某个人的呼叫器位（不在线就当全关）。
+async fn peer_pager(
+    talks: &std::sync::Arc<tokio::sync::Mutex<ryst_chat::talk::Talks>>,
+    userid: &str,
+) -> u8 {
+    talks.lock().await.pager(userid)
+}
+
+/// `idle_str()`：超过一小时 `h:mm`，超过一分钟 `m`，否则三个空格。
+fn idle_text(diff: i64) -> String {
+    if diff < 0 {
+        return "   ".to_owned();
+    }
+    let hours = diff / 3600;
+    let minutes = (diff / 60) % 60;
+    if hours > 0 {
+        format!("{hours}:{minutes:02}")
+    } else if minutes > 0 {
+        minutes.to_string()
+    } else {
+        "   ".to_owned()
+    }
 }

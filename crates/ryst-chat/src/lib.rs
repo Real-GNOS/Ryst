@@ -19,6 +19,7 @@
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
+pub mod mode;
 pub mod talk;
 
 use std::collections::VecDeque;

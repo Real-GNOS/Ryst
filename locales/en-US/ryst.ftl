@@ -45,7 +45,7 @@ article-list-title = { $board }: { $count } posts
 article-list-empty = This board has no posts.
 article-missing = The post body cannot be read.
 
-list-hint = Enter next  num open  p post  m mail  x chat  t talk  M msg  N read  W welcome  q back
+list-hint = Enter next num go p post m mail x chat t talk M msg N read W screen w who q back
 read-hint = Space = next page, r = reply, d = delete, E = edit, q = back
 
 # Delete / edit (author only; moderator delete lands with the M3 permission layer)
@@ -181,3 +181,51 @@ reg-ok = Registered, welcome { $user }. Press any key to enter.
 reg-failed = Registration failed: { $error }. Press any key to retry.
 post-denied = You are not allowed to post on this site. Press any key.
 post-board-full = This board already has { $count } articles, the limit. Press any key.
+
+# ---- 使用者列表与动态（list.c / modetype.c）----
+mode-idle = idle
+mode-talk = talking
+mode-new = registering
+mode-readnew = reading new posts
+mode-posting = writing
+mode-mail = mail
+mode-lausers = visiting users
+mode-lusers = user list
+mode-smail = sending a message
+mode-rmail = reading mail
+mode-mmenu = main menu
+mode-tmenu = talk menu
+mode-xmenu = system info
+mode-reading = reading an article
+mode-page = paging
+mode-admin = admin menu
+mode-readbrd = browsing boards
+mode-select = choosing a board
+mode-login = logging in
+mode-monitor = monitoring
+mode-chat1 = in the chat room
+mode-chat2 = in the chat room
+mode-chat3 = moderator room
+mode-chat4 = admin room
+mode-query = querying a user
+mode-voting = voting
+mode-ircchat = IRC
+mode-bbsnet = BBSNET
+mode-digest = digest
+mode-friend = finding friends
+mode-dict = dictionary
+mode-lockscreen = screen locked
+mode-msg = messaging
+mode-edit = editing an article
+mode-editann = editing digest
+mode-userdef = preferences
+mode-unknown = somewhere else!?
+userlist-title = Who is online
+userlist-col-index = No.
+userlist-col-userid = User ID
+userlist-col-nick = Nickname
+userlist-col-from = From
+userlist-col-mode = Doing
+userlist-col-idle = Idle
+userlist-empty = Nobody else is online right now.
+userlist-hint = Page { $page }/{ $pages }  Enter next page  q back

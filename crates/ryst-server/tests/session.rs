@@ -1758,3 +1758,32 @@ async fn posting_without_perm_perm_is_refused() {
     client.settle().await;
     assert!(!client.seen.contains("标题："), "不该进发帖流程");
 }
+
+/// `w` 打不开「环顾四方」、列标题错位、或者自己都不在列表里——都是版式级的问题。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn user_list_shows_self_and_locks_layout() {
+    let dir = tempdir("userlist");
+    let bbshome = fixture(&dir, 0x7777_8888, false);
+    let (addr, listener) = start(&dir, bbshome).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut client = Client::connect(addr).await;
+    client.expect("测试站").await;
+    client.login("test", "secret").await;
+    client.expect("版面列表").await;
+    client.send("w").await;
+    client.expect("环顾四方").await;
+    // 列标题与自己的那一行都要在；`test` 此刻动态是“环顾四方”，空闲是三个空格。
+    client.expect("使用者代号").await;
+    client.expect("test").await;
+    // `expect` 命中就返回，整屏还没读完：必须 settle 之后再取帧。
+    client.settle().await;
+    check_golden("user_list.txt", &last_frame(&client.seen));
+    client.send("q").await;
+    client.expect("版面列表").await;
+}

@@ -643,3 +643,150 @@ mod tests {
         assert_eq!(cell_width(&chat_input("阿黄", &long)), CHAT_TOP_CELLS);
     }
 }
+
+// ---------------- 使用者列表（`list.c` 的 `print_user_info_title` / `do_userlist`）----------------
+
+/// 使用者列表的列位置，照抄 `list.c` 的格式串
+/// `" %4d%2s%s%-12.12s%s %-22.22s %s%-16.16s%s%c %c %s%-10.10s\033[m %5.5s"`。
+pub mod usercol {
+    /// 编号列宽。
+    pub const NUM: usize = 4;
+    /// 好友框（`□`）占的 2 格。
+    pub const FLAG: usize = 2;
+    /// `userid` 起点。
+    pub const USERID: usize = 7;
+    /// `userid` 列宽。
+    pub const USERID_W: usize = 12;
+    /// 昵称起点。
+    pub const NICK: usize = 20;
+    /// 昵称列宽。
+    pub const NICK_W: usize = 22;
+    /// 来源起点。
+    pub const FROM: usize = 43;
+    /// 来源列宽。
+    pub const FROM_W: usize = 16;
+    /// 呼叫器标记所在格。
+    pub const PAGER: usize = 59;
+    /// 讯息标记所在格。
+    pub const MSG: usize = 61;
+    /// 动态起点。
+    pub const MODE: usize = 63;
+    /// 动态列宽。
+    pub const MODE_W: usize = 10;
+    /// 空闲时间起点（右对齐）。
+    pub const IDLE: usize = 74;
+    /// 空闲时间列宽。
+    pub const IDLE_W: usize = 5;
+}
+
+/// 使用者列表表头：` 编号  使用者代号 使用者昵称 来自 … P M 动态 时:分`。
+///
+/// 文案取自 `print_user_info_title()`，但走 Fluent，所以这里只排位置。
+#[must_use]
+pub fn user_header() -> String {
+    user_header_of("编号", "使用者代号", "使用者昵称", "来自", "动态", "时:分")
+}
+
+/// 表头的可译版本（会话层传 Fluent 文案进来）。
+#[must_use]
+pub fn user_header_of(
+    index: &str,
+    userid: &str,
+    nick: &str,
+    from: &str,
+    mode: &str,
+    idle: &str,
+) -> String {
+    use usercol::*;
+    let mut s = String::new();
+    // `" 编号  "`：1 + 4 + 2，正好压住数据行的 " %4d%2s"。
+    s.push(' ');
+    s.push_str(&field_right(index, NUM));
+    s.push_str("  ");
+    s.push_str(&field(userid, USERID_W));
+    s.push(' ');
+    s.push_str(&field(nick, NICK_W));
+    s.push(' ');
+    s.push_str(&field(from, FROM_W));
+    s.push('P');
+    s.push(' ');
+    s.push('M');
+    s.push(' ');
+    s.push_str(&field(mode, MODE_W));
+    s.push(' ');
+    s.push_str(&field_right(idle, IDLE_W));
+    s
+}
+
+/// 使用者列表的一行。
+pub struct UserRow<'a> {
+    /// 序号（1 起，含分页偏移）。
+    pub index: usize,
+    /// `userid`。
+    pub userid: &'a str,
+    /// 昵称。
+    pub nick: &'a str,
+    /// 来源 IP。
+    pub from: &'a str,
+    /// 是不是自己的好友（决定好友框与标记）。
+    pub friend: bool,
+    /// 呼叫器标记（`pagerchar()`）。
+    pub pager: char,
+    /// 讯息标记（`msgchar()`）。
+    pub msg: char,
+    /// 动态文字（已按 Fluent 取好）。
+    pub mode: &'a str,
+    /// 动态颜色（`ModeColor()`）。
+    pub mode_color: Option<&'a str>,
+    /// 空闲时间（`idle_str()`：`1:05` / `7` / 三个空格）。
+    pub idle: &'a str,
+}
+
+impl UserRow<'_> {
+    /// 渲染成一行（纯文本，列位置见 [`usercol`]）。
+    #[must_use]
+    pub fn render(&self) -> String {
+        use usercol::*;
+        let mut s = String::new();
+        s.push(' ');
+        s.push_str(&field_right(&self.index.to_string(), NUM));
+        // `%2s` 右对齐：框落在第二格。
+        s.push(' ');
+        s.push(if self.friend { '□' } else { ' ' });
+        s.push_str(&field(self.userid, USERID_W));
+        s.push(' ');
+        s.push_str(&field(self.nick, NICK_W));
+        s.push(' ');
+        s.push_str(&field(self.from, FROM_W));
+        s.push(self.pager);
+        s.push(' ');
+        s.push(self.msg);
+        s.push(' ');
+        s.push_str(&field(self.mode, MODE_W));
+        s.push(' ');
+        s.push_str(&field_right(self.idle, IDLE_W));
+        s
+    }
+
+    /// 同 [`Self::render`]，但按列叠色：编号青、好友代号绿、动态按 `ModeColor()`
+    /// （发帖绿、聊天室黄）——和 `do_userlist()` 里那三处 `\033[..m` 一一对应。
+    #[must_use]
+    pub fn render_styled(&self) -> String {
+        use crate::sgr;
+        use usercol::*;
+        let mut spans: Vec<(usize, usize, &str)> = vec![(1, 1 + NUM, sgr::INDEX)];
+        if self.friend {
+            spans.push((USERID, USERID + USERID_W, sgr::BOARD));
+        }
+        if let Some(color) = self.mode_color {
+            spans.push((MODE, MODE + MODE_W, color));
+        }
+        crate::sgr::paint_spans(&self.render(), &spans)
+    }
+}
+
+/// 使用者列表表头，带颜色（整行蓝底白字，和版面、文章列表一致）。
+#[must_use]
+pub fn user_header_styled_of(header: &str) -> String {
+    crate::sgr::paint(crate::sgr::HEADER, header)
+}

@@ -4,8 +4,8 @@ use ryst_chat::talk::{AskError, PAGE_TIMEOUT, TalkEvent, Talks};
 
 fn two_people() -> Talks {
     let mut talks = Talks::new();
-    talks.enter("test", "阿黄");
-    talks.enter("ahui", "阿灰");
+    talks.enter("test", "阿黄", "10.0.0.1", 100);
+    talks.enter("ahui", "阿灰", "10.0.0.2", 100);
     talks
 }
 
@@ -131,7 +131,7 @@ fn cancel_removes_the_pending_page() {
 #[test]
 fn online_list_is_sorted() {
     let mut talks = two_people();
-    talks.enter("zzz", "老张");
+    talks.enter("zzz", "老张", "10.0.0.3", 100);
     let ids: Vec<String> = talks
         .online_peers()
         .into_iter()

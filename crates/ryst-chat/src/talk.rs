@@ -51,6 +51,12 @@ pub struct Peer {
     pub userid: String,
     /// 昵称（`userec.username`）。
     pub nick: String,
+    /// 来源（`user_info.from`，裸 IP）。
+    pub from: String,
+    /// 当前动态（`modes.h` 的 `mode`，见 [`crate::mode`]）。
+    pub mode: u8,
+    /// 最后一次动作的 unix 秒（`user_info.lasttime`）。
+    pub lasttime: i64,
 }
 
 /// 一条挂起的呼叫：谁在叫我、什么时候开始叫的。
@@ -105,6 +111,9 @@ pub enum TalkEvent {
 #[derive(Default)]
 struct Slot {
     nick: String,
+    from: String,
+    mode: u8,
+    lasttime: i64,
     pager: u8,
     events: VecDeque<TalkEvent>,
     partner: Option<String>,
@@ -126,10 +135,20 @@ impl Talks {
     }
 
     /// 上线：进在线表，呼叫器按默认全开。重复上线只更新昵称。
-    pub fn enter(&mut self, userid: &str, nick: &str) {
+    pub fn enter(&mut self, userid: &str, nick: &str, from: &str, now: i64) {
         let slot = self.slots.entry(userid.to_owned()).or_default();
         slot.nick = nick.to_owned();
+        slot.from = from.to_owned();
+        slot.lasttime = now;
         slot.pager = DEFAULT_PAGER;
+    }
+
+    /// 报一下“人还在、在干什么”（`w` 的空闲时间就靠这个）。
+    pub fn touch(&mut self, userid: &str, mode: u8, now: i64) {
+        if let Some(slot) = self.slots.get_mut(userid) {
+            slot.mode = mode;
+            slot.lasttime = now;
+        }
     }
 
     /// 当前呼叫器开关。
@@ -172,6 +191,9 @@ impl Talks {
             .map(|(userid, slot)| Peer {
                 userid: userid.clone(),
                 nick: slot.nick.clone(),
+                from: slot.from.clone(),
+                mode: slot.mode,
+                lasttime: slot.lasttime,
             })
             .collect();
         peers.sort_by(|a, b| a.userid.cmp(&b.userid));
