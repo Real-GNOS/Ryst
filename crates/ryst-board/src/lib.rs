@@ -172,6 +172,24 @@ pub fn decode_gbk(bytes: &[u8]) -> String {
     text.trim_end_matches(['\0', '\n', '\r', ' ']).to_owned()
 }
 
+/// 终端输入 / 站点文本文件 → UTF-8：**先试 UTF-8**，不是合法 UTF-8 才按 GBK。
+///
+/// 现在的终端基本都是 UTF-8，注册时敲的昵称、`etc/register` 这类站点文件都是 UTF-8
+/// 字节；拿 GBK 去解会变成一串乱码，再编码回 GBK 就彻底坏掉。
+/// 反过来，老 GBK 终端发来的字节几乎不可能同时是合法 UTF-8：GBK 双字节的首字节
+/// 落在 `0x81..=0xFE`，其中符合 UTF-8 前导（`0xC2..=0xDF` 且续字节 `0x80..=0xBF`）
+/// 的组合极少，可接受。
+///
+/// **记录字段不要用这个函数**：`.PASSWDS` 的昵称、文章标题、投票主题按磁盘契约
+/// 就是 GBK，一律走 [`decode_gbk`]。
+#[must_use]
+pub fn decode_text(bytes: &[u8]) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => text.trim_end_matches(['\0', '\n', '\r', ' ']).to_owned(),
+        Err(_) => decode_gbk(bytes),
+    }
+}
+
 /// 文章标题（去掉尾部填充空格后解码）。
 #[must_use]
 pub fn title_of(article: &ArticleHeader) -> String {
@@ -189,6 +207,17 @@ pub fn author_of(article: &ArticleHeader) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decode_text_prefers_utf8_and_falls_back_to_gbk() {
+        // UTF-8 的「测试」。
+        assert_eq!(decode_text("测试".as_bytes()), "测试");
+        // GBK 的「测试」不是合法 UTF-8，回落到 GBK。
+        assert_eq!(decode_text(&[0xB2, 0xE2, 0xCA, 0xD4]), "测试");
+        // 纯 ASCII 两条路一样。
+        assert_eq!(decode_text(b"alice  "), "alice");
+        assert_eq!(decode_text(b""), "");
+    }
 
     #[test]
     fn gbk_decodes_to_chinese() {

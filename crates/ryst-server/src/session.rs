@@ -258,6 +258,48 @@ pub struct SessionText {
     pub vote_title: String,
     /// 投票箱列表提示行。
     pub vote_hint: String,
+    /// 投票：还没通过注册。
+    pub vote_need_login: String,
+    /// 投票：注册不满 7 天。
+    pub vote_too_young: String,
+    /// 投票：公开投票的 ID/IP/时间提醒。
+    pub vote_public_hint: String,
+    /// 投票类型中文名（1..=5，同 `vote_type[]`）。
+    pub vote_kinds: [String; 5],
+    /// `投票将结束于: {date}  {tickets}{modify}`。
+    pub vote_ends_at: String,
+    /// `可投票数: N 票`。
+    pub vote_tickets: String,
+    /// ` (修改前次投票)`。
+    pub vote_modify_mark: String,
+    /// `投票主题是: {title}类型: {kind}`。
+    pub vote_topic: String,
+    /// `您已经投了 N 票。`
+    pub vote_has_voted: String,
+    /// 改票提示（原版绿字）。
+    pub vote_modify_hint: String,
+    /// `请按下你要的代码来设定选票，按 Enter 结束.`
+    pub vote_set_hint: String,
+    /// `选择(ENTER 结束):`
+    pub vote_choose: String,
+    /// `此次作答的值不能超过 N`。
+    pub vote_value_max: String,
+    /// `请输入一个值? [0]:`
+    pub vote_value_prompt: String,
+    /// 数值超上限。
+    pub vote_over_limit: String,
+    /// 问答式投票的作答提示。
+    pub vote_asking_prompt: String,
+    /// 普通投票的意见提示。
+    pub vote_sug_prompt: String,
+    /// 作答行的 `: ` 前缀。
+    pub vote_line_prefix: String,
+    /// 投票完成。
+    pub vote_done: String,
+    /// 没改票，保留原来的。
+    pub vote_saved: String,
+    /// 写盘失败。
+    pub vote_failed: String,
     /// 审核注册的标题。
     pub admin_check_title: String,
     /// 一条待审核账号：代号 / 昵称 / 注册时间。
@@ -613,6 +655,43 @@ impl SessionText {
             vote_none: i18n.text("vote-none", None),
             vote_title: i18n.text("vote-title", None),
             vote_hint: i18n.text("vote-hint", None),
+            vote_need_login: i18n.text("vote-need-login", None),
+            vote_too_young: i18n.text("vote-too-young", None),
+            vote_public_hint: i18n.text("vote-public-hint", None),
+            vote_kinds: [
+                i18n.text("vote-kind-yn", None),
+                i18n.text("vote-kind-single", None),
+                i18n.text("vote-kind-multi", None),
+                i18n.text("vote-kind-value", None),
+                i18n.text("vote-kind-asking", None),
+            ],
+            vote_ends_at: i18n.text(
+                "vote-ends-at",
+                Some(&args(&[
+                    ("date", "{date}"),
+                    ("tickets", "{tickets}"),
+                    ("modify", "{modify}"),
+                ])),
+            ),
+            vote_tickets: i18n.text("vote-tickets", Some(&placeholder("count"))),
+            vote_modify_mark: i18n.text("vote-modify-mark", None),
+            vote_topic: i18n.text(
+                "vote-topic",
+                Some(&args(&[("title", "{title}"), ("kind", "{kind}")])),
+            ),
+            vote_has_voted: i18n.text("vote-has-voted", Some(&placeholder("count"))),
+            vote_modify_hint: i18n.text("vote-modify-hint", None),
+            vote_set_hint: i18n.text("vote-set-hint", None),
+            vote_choose: i18n.text("vote-choose", None),
+            vote_value_max: i18n.text("vote-value-max", Some(&placeholder("max"))),
+            vote_value_prompt: i18n.text("vote-value-prompt", None),
+            vote_over_limit: i18n.text("vote-over-limit", None),
+            vote_asking_prompt: i18n.text("vote-asking-prompt", None),
+            vote_sug_prompt: i18n.text("vote-sug-prompt", None),
+            vote_line_prefix: i18n.text("vote-line-prefix", None),
+            vote_done: i18n.text("vote-done", None),
+            vote_saved: i18n.text("vote-saved", Some(&placeholder("title"))),
+            vote_failed: i18n.text("vote-failed", None),
             admin_check_title: i18n.text("admin-check-title", None),
             admin_check_line: i18n.text(
                 "admin-check-line",
@@ -748,6 +827,7 @@ fn placeholder(name: &'static str) -> fluent_bundle::FluentArgs<'static> {
         "level" => "{level}",
         "page" => "{page}",
         "pages" => "{pages}",
+        "max" => "{max}",
         _ => "{value}",
     };
     args(&[(name, literal)])
@@ -1236,9 +1316,10 @@ where
             return Ok(None);
         };
         conn.write_str("\r\n").await?;
-        // 昵称走站点编码（GBK）：终端发来的是 GBK 字节，直接 `from_utf8_lossy`
-        // 会变成一串 U+FFFD，再编码回 GBK 就全是 `?`，`nick_bytes` 必判不合法。
-        let nick = ryst_board::decode_gbk(&trim(&nick_line));
+        // 昵称：现代终端发 UTF-8，老终端发 GBK，两种都要接住再统一转成站点的 GBK
+        // 落盘（`nick_bytes` 里 encode）。以前一律按 GBK 解，UTF-8 的「爱丽丝」
+        // 会被解成乱码再编码成 `?`，整条注册直接被判「昵称不合法」。
+        let nick = ryst_board::decode_text(&trim(&nick_line));
         let password = String::from_utf8_lossy(&first).into_owned();
 
         let new = crate::register::NewUser {
@@ -3953,6 +4034,391 @@ where
                 return Ok(());
             }
         }
+        if let Ok(number) = entry.parse::<usize>() {
+            if (1..=boxes.len()).contains(&number) {
+                user_vote(conn, site, text, user, &dir, &boxes[number - 1]).await?;
+                continue;
+            }
+        }
+    }
+}
+
+/// 进入一个投票箱投票（原版 `vote.c` 的 `user_vote()`）。
+///
+/// 与上游一致的地方：注册没通过不能投、开箱时注册不满 7 天不能投、
+/// `VOTE_FLAG_OPENED`（公开投票）先提示会公布 ID/IP/时间、
+/// `desc.<opendate>` 是选项说明（先看再投）、单/多选都是"按字母切换、回车结束"、
+/// 超过 `maxtkt` 的选择会被撤销、没改动就是"保留原来的投票"、只有公开投票才记
+/// `newlog.<opendate>` 流水。
+///
+/// **与上游的一处一致但看着像 bug 的地方**：原版不检查 `VOTE_FLAG_OPENED`
+/// 是否已经清掉（`b_closepolls()` 关箱后仍然能投，只是不记流水）。这里照抄，
+/// 见 `docs/records/vote.md`。
+async fn user_vote<S>(
+    conn: &mut Conn<S>,
+    site: &Site,
+    text: &SessionText,
+    user: &SessionUser,
+    dir: &ryst_records::vote::VoteDir,
+    bal: &ryst_records::vote::VoteBal,
+) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    use ryst_records::StrField;
+    use ryst_records::vote::{Ballot, VoteKind, VoteLog};
+
+    if !ryst_admin::Perms::new(user.userlevel).allows(ryst_admin::PERM_LOGINOK) {
+        conn.draw(std::slice::from_ref(&text.vote_need_login))
+            .await?;
+        let _ = conn.read_byte().await?;
+        return Ok(());
+    }
+    // 开箱时注册满 7 天才有资格（原版一行 `firstlogin >= opendate - 7*86400` 直接拒）。
+    let record = PasswdFile::open(site.root().join(".PASSWDS"))
+        .ok()
+        .and_then(|file| {
+            let index = file.find(user.userid.as_bytes())?;
+            file.get(index).ok()
+        });
+    let firstlogin = record.as_ref().map_or(0, |rec| rec.firstlogin);
+    if firstlogin >= bal.opendate - 7 * 86400 {
+        conn.draw(std::slice::from_ref(&text.vote_too_young))
+            .await?;
+        let _ = conn.read_byte().await?;
+        return Ok(());
+    }
+    if bal.is_open() {
+        conn.draw(std::slice::from_ref(&text.vote_public_hint))
+            .await?;
+        let _ = conn.read_byte().await?;
+    }
+    // `desc.<opendate>`：选项说明，`ansimore` 一屏一键。
+    if let Some(bytes) = dir.desc(bal.opendate) {
+        let body = ryst_board::decode_text(&bytes);
+        let lines: Vec<String> = body.lines().map(str::to_owned).collect();
+        let per_page = conn.rows.saturating_sub(1).max(1);
+        for page in 0..lines.len().div_ceil(per_page).max(1) {
+            let screen: Vec<String> = lines
+                .iter()
+                .skip(page * per_page)
+                .take(per_page)
+                .cloned()
+                .collect();
+            conn.draw(&screen).await?;
+            if conn.read_byte().await?.is_none() {
+                return Ok(());
+            }
+        }
+    }
+
+    let kind = VoteKind::from_byte(bal.kind).unwrap_or(VoteKind::Single);
+    let existing = dir
+        .flags(bal.opendate)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|ballot| {
+            ballot
+                .uid
+                .as_bytes()
+                .eq_ignore_ascii_case(user.userid.as_bytes())
+        });
+    let was_voted = existing.is_some();
+    let mut ballot = existing.unwrap_or(Ballot {
+        uid: StrField::new(user.userid.as_bytes()),
+        voted: 0,
+        msg: [[0u8; 80]; 3],
+    });
+    let before = ballot.voted;
+    let before_msg = ballot.msg;
+
+    let total = usize::try_from(bal.totalitems).unwrap_or(0).min(32);
+    let maxtkt = u32::try_from(bal.maxtkt.max(1)).unwrap_or(1);
+    let title = ryst_board::decode_gbk(bal.title.as_bytes());
+    let items: Vec<String> = bal
+        .item_list()
+        .iter()
+        .map(|raw| ryst_board::decode_gbk(raw))
+        .collect();
+    let close = bal.opendate + i64::from(bal.maxdays) * 86400;
+    let kinds = &text.vote_kinds;
+
+    match kind {
+        // 数值投票：一个不超过 `maxtkt` 的数。
+        VoteKind::Value => loop {
+            let mut screen = vote_title(
+                text,
+                &VoteHead {
+                    title: &title,
+                    kind: &kinds[usize::from(VoteKind::Value.to_byte() - 1)],
+                    tickets: "",
+                    was_voted,
+                    show_count: false,
+                    close,
+                    voted: 0,
+                },
+            );
+            screen.push(text.fill(&text.vote_value_max, &[("max", &maxtkt.to_string())]));
+            if ballot.voted != 0 {
+                screen.push(format!("{}", ballot.voted));
+            }
+            screen.push(text.vote_value_prompt.clone());
+            conn.draw(&screen).await?;
+            let Some(line) = conn.read_line(true).await? else {
+                return Ok(());
+            };
+            conn.write_str("\r\n").await?;
+            let raw = String::from_utf8_lossy(&trim(&line)).into_owned();
+            if raw.is_empty() {
+                break;
+            }
+            let Ok(value) = raw.parse::<i64>() else {
+                continue;
+            };
+            let value = value.unsigned_abs();
+            if value > u64::from(maxtkt) {
+                conn.draw(std::slice::from_ref(&text.vote_over_limit))
+                    .await?;
+                let _ = conn.read_byte().await?;
+                continue;
+            }
+            ballot.voted = u32::try_from(value).unwrap_or(maxtkt);
+            break;
+        },
+        // 问答 / 连署：只收三行文字。
+        VoteKind::Asking => {
+            let mut lastline = 0usize;
+            for (index, slot) in ballot.msg.iter().enumerate() {
+                if slot[0] != 0 {
+                    lastline = index + 1;
+                }
+            }
+            let mut screen = vote_title(
+                text,
+                &VoteHead {
+                    title: &title,
+                    kind: &kinds[usize::from(kind.to_byte() - 1)],
+                    tickets: "",
+                    was_voted,
+                    show_count: false,
+                    close,
+                    voted: 0,
+                },
+            );
+            screen.push(text.vote_asking_prompt.clone());
+            for slot in &ballot.msg {
+                screen.push(format!(
+                    "{}{}",
+                    text.vote_line_prefix,
+                    ryst_board::decode_gbk(slot)
+                ));
+            }
+            conn.draw(&screen).await?;
+            for (index, slot) in ballot.msg.iter_mut().enumerate() {
+                conn.write_str(&text.vote_line_prefix).await?;
+                let Some(line) = conn.read_line(true).await? else {
+                    return Ok(());
+                };
+                conn.write_str("\r\n").await?;
+                let value = trim(&line);
+                if value.is_empty() && (lastline == 0 || index + 1 == lastline) {
+                    break;
+                }
+                let text_value = ryst_board::decode_text(&value);
+                let (gbk, _, _) = encoding_rs::GBK.encode(&text_value);
+                slot.fill(0);
+                let len = gbk.len().min(slot.len().saturating_sub(1));
+                slot[..len].copy_from_slice(&gbk[..len]);
+                lastline = index + 1;
+            }
+        }
+        // 是非 / 单选 / 复选：按字母切换，回车结束。
+        _ => loop {
+            let mut screen = vote_title(
+                text,
+                &VoteHead {
+                    title: &title,
+                    kind: &kinds[usize::from(kind.to_byte() - 1)],
+                    tickets: &text.fill(&text.vote_tickets, &[("count", &maxtkt.to_string())]),
+                    was_voted,
+                    show_count: true,
+                    close,
+                    voted: ballot.voted,
+                },
+            );
+            screen.push(text.vote_set_hint.clone());
+            for row in 0..vote_row_count(total) {
+                let mut line = String::new();
+                for column in 0..2 {
+                    let index = row + column * 16;
+                    if index >= total {
+                        if column == 0 {
+                            line.push_str(&" ".repeat(40));
+                        }
+                        continue;
+                    }
+                    let mark = if ballot.voted & (1u32 << index) != 0 {
+                        "□ "
+                    } else {
+                        "  "
+                    };
+                    let cell = format!(
+                        "{}.{mark}{}",
+                        char::from(b'A' + u8::try_from(index).unwrap_or(0)),
+                        ytht::pad_cells(&items[index], 36)
+                    );
+                    if column == 0 {
+                        line.push_str(&ytht::pad_cells(&cell, 40));
+                    } else {
+                        line.push_str(&cell);
+                    }
+                }
+                screen.push(line);
+            }
+            screen.push(text.vote_choose.clone());
+            conn.draw(&screen).await?;
+            let Some(byte) = conn.read_byte().await? else {
+                return Ok(());
+            };
+            if byte == b'\r' || byte == b'\n' {
+                break;
+            }
+            let upper = byte.to_ascii_uppercase();
+            if !upper.is_ascii_uppercase() {
+                continue;
+            }
+            let index = usize::from(upper - b'A');
+            if index >= total {
+                continue;
+            }
+            ballot.voted ^= 1u32 << index;
+            // 超过 `maxtkt` 就撤销这一下（原版 `showfunc` 返回 NA 时同样撤销）。
+            if count_bits(ballot.voted) > maxtkt {
+                ballot.voted ^= 1u32 << index;
+            }
+        },
+    }
+
+    if ballot.voted == before && ballot.msg == before_msg {
+        let message = text.fill(&text.vote_saved, &[("title", &title)]);
+        conn.draw(&[message]).await?;
+        let _ = conn.read_byte().await?;
+        return Ok(());
+    }
+    match dir.put_ballot(bal.opendate, &ballot) {
+        Ok(()) => {
+            if bal.is_open() {
+                let ip = record.as_ref().map_or(0, |rec| rec.lasthost);
+                let log = VoteLog {
+                    uid: StrField::new(user.userid.as_bytes()),
+                    ip: StrField::new(ip_to_text(ip).as_bytes()),
+                    votetime: time::OffsetDateTime::now_utc().unix_timestamp(),
+                    voted: ballot.voted,
+                };
+                let _ = dir.append_log(bal.opendate, &log);
+            }
+            conn.draw(std::slice::from_ref(&text.vote_done)).await?;
+        }
+        Err(_) => {
+            conn.draw(std::slice::from_ref(&text.vote_failed)).await?;
+        }
+    }
+    let _ = conn.read_byte().await?;
+    Ok(())
+}
+
+/// 投票界面顶部要显示的东西（原版这些全是全局量）。
+struct VoteHead<'a> {
+    title: &'a str,
+    kind: &'a str,
+    tickets: &'a str,
+    was_voted: bool,
+    show_count: bool,
+    close: i64,
+    voted: u32,
+}
+
+/// 投票界面顶部（原版 `show_voteing_title()` + `showvoteitems()` 的头两行）。
+fn vote_title(text: &SessionText, head: &VoteHead<'_>) -> Vec<String> {
+    let modify = if head.was_voted {
+        text.vote_modify_mark.clone()
+    } else {
+        String::new()
+    };
+    let mut lines = vec![
+        text.fill(
+            &text.vote_ends_at,
+            &[
+                ("date", &ctime24(head.close)),
+                ("tickets", head.tickets),
+                ("modify", &modify),
+            ],
+        ),
+        text.fill(
+            &text.vote_topic,
+            &[
+                ("title", &ytht::pad_cells(head.title, 50)),
+                ("kind", head.kind),
+            ],
+        ),
+    ];
+    // 原版 `showvoteitems()` 里 `flag == YEA`（`setperms` 固定传 1）时**总是**打印当前
+    // 票数和改票提示——不是"曾经投过"才打印。所以这两行在单/多/是非里恒在。
+    if head.show_count {
+        lines.push(text.fill(
+            &text.vote_has_voted,
+            &[("count", &count_bits(head.voted).to_string())],
+        ));
+        lines.push(text.vote_modify_hint.clone());
+    }
+    lines
+}
+
+/// 选项区要画几行：左列固定最多 16 行，多出来的排右列。
+fn vote_row_count(total: usize) -> usize {
+    total.min(16).max(total.saturating_sub(16))
+}
+
+/// `bits` 里置了几位（原版 `vote_check()`）。
+fn count_bits(bits: u32) -> u32 {
+    bits.count_ones()
+}
+
+/// `ctime()` 去掉换行后的 24 列（`Www Mmm dd hh:mm:ss yyyy`）。
+fn ctime24(timestamp: i64) -> String {
+    let Ok(ts) = time::OffsetDateTime::from_unix_timestamp(timestamp) else {
+        return " ".repeat(24);
+    };
+    const WEEK: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const MONTH: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let weekday = usize::from(ts.weekday().number_days_from_sunday());
+    let month = usize::from(u8::from(ts.month()));
+    format!(
+        "{} {} {:02} {:02}:{:02}:{:02} {}",
+        WEEK[weekday],
+        MONTH[month - 1],
+        ts.day(),
+        ts.hour(),
+        ts.minute(),
+        ts.second(),
+        ts.year()
+    )
+}
+
+/// 网络序 IPv4（存在 `unsigned long` 里的那种）→ 点分十进制。
+fn ip_to_text(ip: u64) -> String {
+    let value = u32::try_from(ip & 0xffff_ffff).unwrap_or(0);
+    match value {
+        0 => String::new(),
+        _ => format!(
+            "{}.{}.{}.{}",
+            value >> 24,
+            (value >> 16) & 0xff,
+            (value >> 8) & 0xff,
+            value & 0xff
+        ),
     }
 }
 

@@ -339,6 +339,44 @@ impl VoteDir {
             .any(|ballot| ballot.uid.as_bytes().eq_ignore_ascii_case(userid)))
     }
 
+    /// 写入某人的选票（原版 `search_record` + `substitute_record`，找不到就 `append_record`）。
+    ///
+    /// 代号比较用 ASCII 大小写不敏感，和登录一致。末尾不足一条的残片会被丢掉——
+    /// 原版 `get_record` 也是整条读、读不满就当你没投过，这里顺手把文件修整齐。
+    pub fn put_ballot(&self, opendate: i64, ballot: &Ballot) -> Result<(), RecordError> {
+        let path = self.path.join(format!("flag.{opendate}"));
+        let mut bytes = fs::read(&path).unwrap_or_default();
+        let uid = ballot.uid.as_bytes();
+        let mut replaced = false;
+        for chunk in bytes.chunks_exact_mut(BALLOT_LEN) {
+            if chunk[..IDLEN].eq_ignore_ascii_case(uid) {
+                chunk.copy_from_slice(&ballot.to_bytes());
+                replaced = true;
+                break;
+            }
+        }
+        if !replaced {
+            bytes.truncate(bytes.len() - bytes.len() % BALLOT_LEN);
+            bytes.extend_from_slice(&ballot.to_bytes());
+        }
+        fs::write(&path, &bytes).map_err(|source| RecordError::Io {
+            path: path.display().to_string(),
+            source,
+        })
+    }
+
+    /// 追加一条投票流水 `newlog.<opendate>`（只有 `VOTE_FLAG_OPENED` 的箱子要记）。
+    pub fn append_log(&self, opendate: i64, log: &VoteLog) -> Result<(), RecordError> {
+        let path = self.path.join(format!("newlog.{opendate}"));
+        let mut bytes = fs::read(&path).unwrap_or_default();
+        bytes.truncate(bytes.len() - bytes.len() % VOTELOG_LEN);
+        bytes.extend_from_slice(&log.to_bytes());
+        fs::write(&path, &bytes).map_err(|source| RecordError::Io {
+            path: path.display().to_string(),
+            source,
+        })
+    }
+
     /// `results`：结果文本（GBK，原样返回给 `ansimore`）。
     #[must_use]
     pub fn results(&self) -> Option<Vec<u8>> {

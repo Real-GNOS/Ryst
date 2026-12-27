@@ -39,7 +39,9 @@ where
     let Ok(bytes) = std::fs::read(path) else {
         return Ok(false);
     };
-    let body = ryst_board::decode_gbk(&bytes);
+    // `etc/register`、`Welcome`/`Welcome2` 可能是老站搬来的 GBK，也可能是新写的
+    // UTF-8；`decode_text` 两个都认。
+    let body = ryst_board::decode_text(&bytes);
     let lines: Vec<String> = body.lines().map(str::to_owned).collect();
     let per_page = conn.rows.saturating_sub(1).max(1);
     let pages = lines.len().div_ceil(per_page).max(1);

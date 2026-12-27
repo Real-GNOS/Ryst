@@ -65,9 +65,27 @@ time_t   size=8
 
 - 已实现：`VoteDir` 读取 + 版面内 `v` 的投票箱列表（表头与数据行逐列对齐
   `voteexp()`/`printvote()`，未投票的行加 `\x1b[1m` 高亮）。
-- 未实现：`user_vote()` 投票、`m_vote()` 开票、`x_results()`/`mk_result()` 结果。
+- 已实现：`user_vote()` 五类投票 + 写盘（`put_ballot`/`append_log`）。
+- 未实现：`m_vote()` 开票、`x_results()`/`mk_result()` 结果、`b_closepolls()` 过期清箱、
+  `dele_vote()` 删箱、`VOTE_FLAG_LIMITED`/`VOTE_FLAG_LIMITIP` 门槛。
 
-## 写入规则（还没做）
+## 写入规则（`user_vote()`）
 
-开票 `m_vote()` 与投票 `user_vote()` 的写盘路径还没实现，见 `ROADMAP.md`。
-README 里的不变式仍然成立：这些文件必须能被 YTHT 原程序读。
+原版用 `search_record` + `substitute_record`（有记录则原位改）或 `append_record`（没有则追加），
+记录宽度固定，所以文件末尾**可能留着上次写到一半的残片**。Ryst 的做法：
+
+1. 按 `chunks_exact(BALLOT_LEN)` 找 `uid` 大小写不敏感相等的第 0 条，命中就原位覆盖；
+2. 没命中先按 `len / BALLOT_LEN * BALLOT_LEN` **截掉末尾残片**，再追加 256 B；
+3. `fs::write` 整个文件回写（票箱是小文件，不值得增量写）。
+
+`newlog.<opendate>` 同理，只是按 `VOTELOG_LEN=48` 追加，不做替换（流水只增不改）。
+
+两处照抄上游、看起来像 bug 的行为：
+
+- 投票**不检查** `VOTE_FLAG_OPENED` 是否已被 `b_closepolls()` 清掉——关箱后还能投，只是不记
+  `newlog`。注释在 `user_vote()` 里，别"顺手修"。
+- `multivote()` 的 `strollvote()` 会按 `time(NULL) % totalitems` 打乱选项显示顺序。Ryst **不做**：
+  它让同一票箱每次进屏顺序都不同，与 `docs/tui-style.md` 的逐字节版式锁定直接冲突。
+
+README 里的不变式仍然成立：写出来的文件必须能被 YTHT 原程序读——实测 `flag.*` 用
+`tools/vote_probe.c` 的思路逐字段核对过（uid@0 宽 12、voted@12、msg@16 三行×80）。

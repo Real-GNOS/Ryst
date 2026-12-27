@@ -1658,6 +1658,259 @@ async fn crlf_registration_completes_in_one_pass() {
     );
 }
 
+// ---------------- 投票（`vote.c` 的 user_vote）----------------
+
+/// 造一个投票箱：`vote/<board>/control` + `desc.<opendate>`。
+fn seed_ballot(
+    bbshome: &Path,
+    opendate: i64,
+    kind: ryst_records::vote::VoteKind,
+    maxtkt: i32,
+    items: &[&str],
+) {
+    let dir = bbshome.join("vote/Test");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut bal = ryst_records::vote::VoteBal {
+        userid: StrField::new(b"test"),
+        title: StrField::new(&ryst_board::post::encode_gbk("周末去哪").unwrap()),
+        kind: kind.to_byte(),
+        items: [[0u8; 38]; 32],
+        maxdays: 3,
+        maxtkt,
+        totalitems: i16::try_from(items.len()).unwrap(),
+        flag: 1,
+        opendate,
+    };
+    for (index, item) in items.iter().enumerate() {
+        let bytes = ryst_board::post::encode_gbk(item).unwrap();
+        bal.items[index][..bytes.len()].copy_from_slice(&bytes);
+    }
+    std::fs::write(dir.join("control"), bal.to_bytes()).unwrap();
+    std::fs::write(
+        dir.join(format!("desc.{opendate}")),
+        ryst_board::post::encode_gbk("说明：随便选一个。\n").unwrap(),
+    )
+    .unwrap();
+}
+
+/// 把某个账号的 `firstlogin` 往前挪 `days` 天（投票的"注册满 7 天"门槛要用）。
+fn backdate(bbshome: &Path, userid: &[u8], days: i64) {
+    let path = bbshome.join(".PASSWDS");
+    let mut passwd = PasswdFile::open(&path).unwrap();
+    let index = passwd.find(userid).unwrap();
+    let mut rec = passwd.get(index).unwrap();
+    rec.firstlogin -= days * 86400;
+    passwd.set(index, &rec).unwrap();
+    passwd.save().unwrap();
+}
+
+/// 多选投票：按 `A`、`C`、回车，盘上 `voted` 必须是 0b101，并且要记一条流水。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn vote_cast_writes_ballot_and_public_log() {
+    let dir = tempdir("vote-cast");
+    let bbshome = fixture(&dir, 0x1a2b_3c4d, false);
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let opendate = now - 86400;
+    seed_ballot(
+        &bbshome,
+        opendate,
+        ryst_records::vote::VoteKind::Multi,
+        2,
+        &["海边", "爬山", "在家躺着"],
+    );
+    // 开箱前一天注册的账号没资格，这里把 test 挪到 30 天前。
+    backdate(&bbshome, b"test", 30);
+
+    let (addr, listener) = start(&dir, bbshome.clone()).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut me = Client::connect(addr).await;
+    me.expect("测试站").await;
+    me.login("test", "secret").await;
+    me.expect("版面列表").await;
+    me.send("1\r").await;
+    me.expect("测试版").await;
+    me.send("v\r").await;
+    me.expect("投票箱列表").await;
+    me.send("1\r").await;
+    // 公开投票先提醒会公布 ID/IP/时间。
+    me.expect("将公布投票ID、IP、投票时间").await;
+    me.send(" ").await;
+    // 选项说明 `desc.<opendate>`。
+    me.expect("说明：随便选一个").await;
+    me.send(" ").await;
+    me.expect("投票主题是").await;
+    me.expect("可投票数: 2 票").await;
+    me.expect("A.  海边").await;
+    me.send("A").await;
+    me.send("C").await;
+    me.send("\r").await;
+    me.expect("已经帮您投入票箱中").await;
+    me.send(" ").await;
+
+    let vote_dir = bbshome.join("vote/Test");
+    let flags = std::fs::read(vote_dir.join(format!("flag.{opendate}"))).unwrap();
+    assert_eq!(flags.len(), 256, "一条 ballot 就是 256 字节");
+    let ballot = ryst_records::vote::Ballot::from_bytes(&flags).unwrap();
+    assert_eq!(ballot.uid.as_bytes(), b"test");
+    assert_eq!(ballot.voted, 0b101, "选了 A 和 C");
+
+    let logs = std::fs::read(vote_dir.join(format!("newlog.{opendate}"))).unwrap();
+    assert_eq!(logs.len(), 48, "公开投票要记 newlog，一条 48 字节");
+    let log = ryst_records::vote::VoteLog::from_bytes(&logs).unwrap();
+    assert_eq!(log.uid.as_bytes(), b"test");
+    assert_eq!(log.voted, 0b101);
+    assert!(log.votetime > 0);
+}
+
+/// 数值投票：输 42，盘上 `voted` 就是 42。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn value_vote_stores_number() {
+    let dir = tempdir("vote-value");
+    let bbshome = fixture(&dir, 0x7a7a_1b1b, false);
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let opendate = now - 86400;
+    seed_ballot(
+        &bbshome,
+        opendate,
+        ryst_records::vote::VoteKind::Value,
+        100,
+        &[],
+    );
+    backdate(&bbshome, b"test", 30);
+
+    let (addr, listener) = start(&dir, bbshome.clone()).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut me = Client::connect(addr).await;
+    me.expect("测试站").await;
+    me.login("test", "secret").await;
+    me.expect("版面列表").await;
+    me.send("1\r").await;
+    me.expect("测试版").await;
+    me.send("v\r").await;
+    me.expect("投票箱列表").await;
+    me.send("1\r").await;
+    me.expect("将公布投票ID、IP、投票时间").await;
+    me.send(" ").await;
+    me.expect("说明：随便选一个").await;
+    me.send(" ").await;
+    me.expect("此次作答的值不能超过 100").await;
+    me.send("42\r").await;
+    me.expect("已经帮您投入票箱中").await;
+
+    let flags = std::fs::read(bbshome.join("vote/Test").join(format!("flag.{opendate}"))).unwrap();
+    let ballot = ryst_records::vote::Ballot::from_bytes(&flags).unwrap();
+    assert_eq!(ballot.voted, 42);
+}
+
+/// 昵称从 UTF-8 终端进来（现在的终端基本都是 UTF-8），盘上必须是 GBK——磁盘契约
+/// 不能因为终端换了编码就变。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn utf8_nickname_is_stored_as_gbk() {
+    let dir = tempdir("utf8-nick");
+    let bbshome = fixture(&dir, 0x0abc_def1, false);
+    let (addr, listener) = start(&dir, bbshome.clone()).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut client = Client::connect(addr).await;
+    client.expect("测试站").await;
+    client.send("new\r").await;
+    client.expect("注册新账号").await;
+    client.send("yoyo\r\n").await;
+    client.expect("口令（至少 4 位）：").await;
+    client.send("yopass12\r\n").await;
+    client.expect("再输一次口令：").await;
+    client.send("yopass12\r\n").await;
+    client.expect("昵称：").await;
+    // 注意是 UTF-8 字节，不是 `send_gbk`。
+    client.send("爱丽丝\r\n").await;
+    client.expect("注册成功，欢迎 yoyo").await;
+
+    let file = PasswdFile::open(bbshome.join(".PASSWDS")).unwrap();
+    let record = file.get(file.find(b"yoyo").unwrap()).unwrap();
+    assert_eq!(
+        &record.username.as_bytes()[..6],
+        &[0xb0, 0xae, 0xc0, 0xf6, 0xcb, 0xbf],
+        "「爱丽丝」的 GBK 字节"
+    );
+    assert_eq!(ryst_board::decode_gbk(record.username.as_bytes()), "爱丽丝");
+}
+
+/// 没通过注册、注册不满 7 天，都投不了（原版 `user_vote` 的两道门）。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn vote_denies_unapproved_and_too_young() {
+    let dir = tempdir("vote-deny");
+    let bbshome = fixture(&dir, 0x5e5e_5e5e, false);
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let opendate = now - 86400;
+    seed_ballot(
+        &bbshome,
+        opendate,
+        ryst_records::vote::VoteKind::Single,
+        1,
+        &["赞成", "反对"],
+    );
+    // 新号：只有 PERM_BASIC（注册完还没审核）。
+    add_user(&bbshome, b"rookie", 0x0bad_0bad, "rookie1");
+    let path = bbshome.join(".PASSWDS");
+    let mut passwd = PasswdFile::open(&path).unwrap();
+    let index = passwd.find(b"rookie").unwrap();
+    let mut rec = passwd.get(index).unwrap();
+    rec.userlevel = 0o1;
+    rec.firstlogin -= 30 * 86400;
+    passwd.set(index, &rec).unwrap();
+    passwd.save().unwrap();
+    drop(passwd);
+    // 刚注册的正式站友：7 天门槛。
+    add_user(&bbshome, b"fresh", 0x0fee_0fee, "fresh1");
+
+    let (addr, listener) = start(&dir, bbshome).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut rookie = Client::connect(addr).await;
+    rookie.expect("测试站").await;
+    rookie.login("rookie", "rookie1").await;
+    rookie.expect("版面列表").await;
+    rookie.send("1\r").await;
+    rookie.expect("测试版").await;
+    rookie.send("v\r").await;
+    rookie.expect("投票箱列表").await;
+    rookie.send("1\r").await;
+    rookie.expect("还没有通过注册").await;
+
+    let mut fresh = Client::connect(addr).await;
+    fresh.expect("测试站").await;
+    fresh.login("fresh", "fresh1").await;
+    fresh.expect("版面列表").await;
+    fresh.send("1\r").await;
+    fresh.expect("测试版").await;
+    fresh.send("v\r").await;
+    fresh.expect("投票箱列表").await;
+    fresh.send("1\r").await;
+    fresh.expect("注册还没满 7 天").await;
+}
+
 // ---------------- 注册 / 进站画面 / 发帖权限 ----------------
 
 /// `new` 注册一个新账号，注册完直接进站，并且新账号真的能再登录一次。

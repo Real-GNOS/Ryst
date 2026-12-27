@@ -178,7 +178,16 @@ M2 刻意顺延（写进未做项，不是遗漏）：编辑器区块选择/剪�
         选中行只在第 0 列画 `>`，版式其余 78 列不动（`docs/tui-style.md` §13）
   - [x] 站务菜单（`comm_lists.c` 的 `sysconf_cmdlist` + `xyz.c`）、封禁（`delete.c` 的 `kick_user` + `x_denylevel`）、全站广播（`wall`）、审核注册——`docs/admin.md`
 - [x] 投票落盘格式（`vote.h` 三个结构，`tools/vote_probe.c` 实测偏移）+ 投票箱列表（`v`，`voteexp()`/`printvote()` 版式）——`docs/records/vote.md`
-- [ ] 投票本身：`user_vote()`（单选/多选/是-否/数值/连署）+ `m_vote()` 开票 + `x_results()`/`mk_result()` 结果
+- [x] **投票本身**：`user_vote()`（`vote.c`）五类（是非/单选/复选/数字/问答），
+      门槛 `PERM_LOGINOK` + `firstlogin >= opendate-7d`，公开箱先提示会公布 ID/IP/时间，
+      选同一项再按一次即撤销、超过 `maxtkt` 自动撤销，写 `flag.N`（256B `Ballot`）+
+      公开箱追加 `newlog.N`（48B `VoteLog`），改票时显示 `(修改前次投票)`；
+      版式 `A.□ 标题` 左右两列对齐 `showvoteitems()` 的 `move(i+6-(i>15?16:0), …)`——
+      `docs/records/vote.md`
+- [ ] 投票结果与开票：`m_vote()` + `x_results()`/`mk_result()` 结果页、`b_closepolls()` 过期清箱、
+      删箱 `dele_vote()`、`VOTE_FLAG_LIMITED`（`<board>.validlist`）与 `VOTE_FLAG_LIMITIP` 门槛；
+      `multivote()` 的 `strollvote`（按 `time()%totalitems` 打乱选项位置防机器人）**故意不实现**，
+      它会让同一箱每次进屏顺序不同、破坏逐字节锁定的版式
 - [ ] 站务密码（`check_systempasswd`）、删账号（`d_user`）、开版/改版/删版
 - [ ] 站内游戏 `killer.c`（**不是封禁**，是"杀人游戏"；`station.c` 是 `bbschatd`，已由 `ryst servchat` 覆盖）
 - [ ] `ryst-ssh`：`russh` 接入，与 telnet 共用会话层
