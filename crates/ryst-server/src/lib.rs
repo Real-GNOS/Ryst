@@ -30,6 +30,7 @@ pub mod init;
 pub mod issue;
 pub mod register;
 pub mod session;
+pub mod stats;
 pub mod welcome;
 
 pub use session::{SessionText, SessionUser, SiteInfo, run_session};
@@ -96,6 +97,12 @@ pub struct Config {
     pub site_name: String,
     /// 站点域名（YTHT 的 `MY_BBS_DOMAIN`）。
     pub domain: String,
+    /// 登录屏要不要打「上站人数 / 系统持续运行 / 最高人数」这一块（原版 `login_query()`）。
+    pub login_status: bool,
+    /// 在线人数上限（原版 `MAXACTIVERUN`，configure 时定的宏）。
+    pub max_active: usize,
+    /// 可选 PostgreSQL 连接串；空串＝不连，统计只留在进程内。
+    pub database_url: String,
 }
 
 impl Default for Config {
@@ -108,6 +115,9 @@ impl Default for Config {
             locales_dir: PathBuf::new(),
             site_name: "Ryst".to_owned(),
             domain: "ryst.local".to_owned(),
+            login_status: true,
+            max_active: 1024,
+            database_url: String::new(),
         }
     }
 }
@@ -122,6 +132,9 @@ struct RawConfig {
     locales_dir: Option<String>,
     site_name: Option<String>,
     domain: Option<String>,
+    login_status: Option<bool>,
+    max_active: Option<usize>,
+    database_url: Option<String>,
 }
 
 impl Config {
@@ -152,6 +165,15 @@ impl Config {
         }
         if let Some(v) = raw.domain {
             config.domain = v;
+        }
+        if let Some(v) = raw.login_status {
+            config.login_status = v;
+        }
+        if let Some(v) = raw.max_active {
+            config.max_active = v.max(1);
+        }
+        if let Some(v) = raw.database_url {
+            config.database_url = v;
         }
         Ok(config)
     }
@@ -331,9 +353,27 @@ pub async fn serve_on(listener: TcpListener, config: Config) -> Result<(), Serve
     let hub = std::sync::Arc::new(tokio::sync::Mutex::new(ryst_chat::Hub::new()));
     // 在线表 + 对聊配对也是全站一份（原版靠 `utmp` 和信号，这里靠这张表）。
     let talks = std::sync::Arc::new(tokio::sync::Mutex::new(ryst_chat::talk::Talks::new()));
+    // 可选 PostgreSQL 旁路：配了 `database_url` 才连；连不上只打一行警告，
+    // 统计退化为进程内计数（原版重启就丢「最高人数记录」，这里能读回来）。
+    let (pg, history_max, warning) = if config.database_url.trim().is_empty() {
+        (stats::Pg::disabled(), 0, None)
+    } else {
+        stats::Pg::connect(&config.database_url, std::time::Duration::from_secs(5)).await
+    };
+    if let Some(warning) = warning {
+        eprintln!("ryst: {warning}");
+    } else if pg.enabled() {
+        eprintln!("ryst: 统计已接入 PostgreSQL（历史最高在线 {history_max}）");
+    }
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let stats = std::sync::Arc::new(tokio::sync::Mutex::new(stats::Stats::new(now, history_max)));
     let shared = session::Shared {
         hub: std::sync::Arc::clone(&hub),
         talks: std::sync::Arc::clone(&talks),
+        stats,
+        pg,
+        max_active: config.max_active,
+        show_login_status: config.login_status,
     };
     let info = SiteInfo {
         name: config.site_name.clone(),

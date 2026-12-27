@@ -386,3 +386,7 @@ init-confirm = Enter to create, q to cancel
 init-cancelled = Cancelled; nothing was written.
 init-needs-tty = `-i` needs a terminal; in scripts use the flags (--bbshome / --sysop / --password).
 init-bad-id = "{ $value }" is not a valid id: letters and digits only, 1-13 bytes.
+
+# ---- login screen status block (the lines from `login_query()`) ----
+login-stat-online = Welcome to { $site } — online [{ $now }/{ $max }] users [{ $users }]
+login-stat-uptime = up [{ $days }d { $hours }h { $minutes }m] peak [{ $max }] today's peak [{ $today }]

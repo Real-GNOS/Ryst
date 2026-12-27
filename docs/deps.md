@@ -16,6 +16,7 @@
 | `toml` | 0.8 | 同上 | 与 `serde` 配套，同功能不再引第二套 TOML 库 |
 | `md-5` | 0.10 | `ythtlib/md5.c` 的 `MD5Init/Update/Final` | `.PASSWDS` 里的老口令是 `md5(le32(salt) ++ pw)`，必须逐位复现才能让老账号登得上；RustCrypto 的实现是唯一被广泛审计的选择 |
 | `fs2` | 0.4 | `lock_passwd()` 的 `flock(LOCK_EX)` | `#![deny(unsafe_code)]` 下不能直接调 `libc::flock`；`fs2` 就是这层薄封装，没有更小的替代（`rustix` 体积大且要开 feature） |
+| `tokio-postgres` | 0.7 | `utmpshm` 那几块共享内存统计（可选旁路） | 「最高人数记录」要能跨重启保住、还想在站点外用 SQL 查会话与日峰值，就只剩「连一个真库」这一条路；纯协议客户端（`default-features = false, features = ["runtime"]`）不带 TLS、不带连接池，体积最小。不配 `database_url` 时这个依赖不产生任何运行时行为 |
 | `encoding_rs` | 0.8 | `convcode.c`/`gbk` 转码 | 站点数据全是 GBK，显示层必须转 UTF-8；自己写 GBK 表既不可能正确也没必要 |
 
 待引入（首次使用时登记）：

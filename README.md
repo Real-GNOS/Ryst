@@ -78,6 +78,9 @@ target/release/ryst servchat           # 启动独立聊天服务器（7201–72
 bbshome = "/etc/ryst/bbshome"   # 默认值；放到 /var/lib/ryst 也行
 listen  = "0.0.0.0:23"
 lang    = "zh-CN"
+login_status = true             # 登录屏打「上站人数 / 持续运行 / 最高人数」，关掉就不打
+max_active   = 1024             # 上站人数上限（原版 MAXACTIVERUN）
+database_url = ""               # 可选：postgres://… ，把会话与每日峰值旁路记到 PostgreSQL
 ```
 
 状态：`ryst serve` 已可跑（M1 只读）——协商 telnet 选项、按 NAWS 拿窗口、画 banner，

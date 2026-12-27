@@ -210,6 +210,16 @@ M2 刻意顺延（写进未做项，不是遗漏）：编辑器区块选择/剪�
       登录前放 `<bbshome>/etc/issue` 的前 20 行（先按 cell 宽度把源行折成屏行再截，
       原版靠终端折行会顶掉提示），接着 banner，末行固定登录提示；每次连接现读，
       改完不重启；GBK/UTF-8 都能解——`docs/records/issue.md`、`docs/tui-style.md` §15
+- [x] **登录屏状态块**（`main.c` 的 `login_query()`）：`etc/issue` → banner → 「上站人数 [现在/上限] 总用户」
+      「系统持续运行 / 最高人数记录 / 本日最高」两行 → 末行登录提示；上站人数＝在线表 + 本次连接，
+      登记提前到 `Welcome2` 之前（原版先进 `utmp` 再放欢迎画面）；`login_status = false` 关掉整块、
+      `max_active` 改上限（原版 `MAXACTIVERUN`）——`docs/records/stats.md`
+- [x] **PostgreSQL 旁路统计**（`database_url`）：建 `ryst_session`/`ryst_daystat`，登录 `INSERT`、
+      退站 `UPDATE`、日峰值 UPSERT（`GREATEST`），启动读 `MAX(max_user)` 当历史最高，
+      重启不丢「最高人数记录」；连不上只警告并退化为进程内计数，磁盘契约一字节不动 ——
+      `docs/records/stats.md`
+- [ ] PostgreSQL 真库路径验证（本机没有 pg，只测了连不上的降级）；一小时一次的 `Day` 定时快照
+      （现在只在退站时写）
 - [x] **离站画面**（`Q_Goodbye()` + `goodbye.c`）：`~/notes`（`DEF_OUTNOTE` 0o100000）→
       `~/logout`（`DEF_LOGOUT` 0o400000）→ 全站 `etc/logout`，均按 `@logout@`/`@login@`
       分段、段号 `numlogins % 段数 + 1`；`$tag` 17 个变量按 cell 宽度左对齐补空格；

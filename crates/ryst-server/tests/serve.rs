@@ -150,6 +150,9 @@ async fn serve_draws_banner_and_closes_on_keypress() {
         locales_dir: ryst_i18n::dev_locales_dir(),
         site_name: "Ryst".to_owned(),
         domain: "ryst.local".to_owned(),
+        login_status: true,
+        max_active: 1024,
+        database_url: String::new(),
     };
 
     let listener = TcpListener::bind("127.0.0.1:0")

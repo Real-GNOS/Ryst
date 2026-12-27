@@ -386,3 +386,7 @@ init-confirm = 回车＝开始建站，q＝取消
 init-cancelled = 已取消，什么都没写。
 init-needs-tty = `-i` 需要一个终端；脚本里请直接用参数（--bbshome / --sysop / --password）。
 init-bad-id = 「{ $value }」不能当代号：只能用英文字母或数字，1-13 字节。
+
+# ---- 登录屏状态块（`login_query()` 的那几行）----
+login-stat-online = 欢迎光临 { $site } 目前上站人数 [{ $now }/{ $max }] 总用户[{ $users }]
+login-stat-uptime = 系统持续运行 [{ $days }天{ $hours }小时{ $minutes }分钟] 最高人数记录 [{ $max }] 本日最高人数 [{ $today }]

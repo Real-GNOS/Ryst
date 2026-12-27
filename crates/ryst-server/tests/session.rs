@@ -387,6 +387,9 @@ fn config_of(dir: &Path) -> Config {
         locales_dir: ryst_i18n::dev_locales_dir(),
         site_name: "Ryst".to_owned(),
         domain: "ryst.local".to_owned(),
+        login_status: true,
+        max_active: 1024,
+        database_url: String::new(),
     }
 }
 

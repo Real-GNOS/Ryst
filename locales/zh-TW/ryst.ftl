@@ -385,3 +385,7 @@ init-confirm = Enter＝開始建站，q＝取消
 init-cancelled = 已取消，什麼都沒寫。
 init-needs-tty = `-i` 需要一個終端；腳本裡請直接用參數（--bbshome / --sysop / --password）。
 init-bad-id = 「{ $value }」不能當代號：只能用英文字母或數字，1-13 位元組。
+
+# ---- 登入畫面狀態列（`login_query()` 的那幾行）----
+login-stat-online = 歡迎光臨 { $site } 目前上站人數 [{ $now }/{ $max }] 總用戶[{ $users }]
+login-stat-uptime = 系統持續運行 [{ $days }天{ $hours }小時{ $minutes }分鐘] 最高人數記錄 [{ $max }] 本日最高人數 [{ $today }]

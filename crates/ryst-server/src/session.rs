@@ -150,6 +150,10 @@ pub struct SessionText {
     pub banner_fallback: String,
     /// banner 末尾的「按任意键继续」。
     pub banner_anykey: String,
+    /// 登录屏状态块第一行（上站人数 / 总用户）。
+    pub login_stat_online: String,
+    /// 登录屏状态块第二行（持续运行 / 最高人数 / 本日最高）。
+    pub login_stat_uptime: String,
     /// 进站画面还有下一屏。
     pub welcome_more: String,
     /// 没有进站画面文件。
@@ -653,6 +657,25 @@ impl SessionText {
             goodbye: i18n.text("session-goodbye", Some(&placeholder("user"))),
             banner_fallback: i18n.text(crate::BANNER_FALLBACK_KEY, None),
             banner_anykey: i18n.text("banner-anykey", None),
+            login_stat_online: i18n.text(
+                "login-stat-online",
+                Some(&args(&[
+                    ("site", "{site}"),
+                    ("now", "{now}"),
+                    ("max", "{max}"),
+                    ("users", "{users}"),
+                ])),
+            ),
+            login_stat_uptime: i18n.text(
+                "login-stat-uptime",
+                Some(&args(&[
+                    ("days", "{days}"),
+                    ("hours", "{hours}"),
+                    ("minutes", "{minutes}"),
+                    ("max", "{max}"),
+                    ("today", "{today}"),
+                ])),
+            ),
             welcome_more: i18n.text("welcome-more", None),
             welcome_missing: i18n.text("welcome-missing", None),
             welcome_title: i18n.text("welcome-title", None),
@@ -1226,6 +1249,14 @@ pub struct Shared {
     pub hub: std::sync::Arc<tokio::sync::Mutex<ryst_chat::Hub>>,
     /// 在线表 + 对聊配对。
     pub talks: std::sync::Arc<tokio::sync::Mutex<ryst_chat::talk::Talks>>,
+    /// 进程内计数（原版 `utmpshm` 的 `activeuser`/`maxuser`/`maxtoday`）。
+    pub stats: std::sync::Arc<tokio::sync::Mutex<crate::stats::Stats>>,
+    /// 可选 PostgreSQL 旁路（没配就是空壳）。
+    pub pg: crate::stats::Pg,
+    /// 在线人数上限（`config.max_active`，原版 `MAXACTIVERUN`）。
+    pub max_active: usize,
+    /// 登录屏要不要打状态块（`config.login_status`）。
+    pub show_login_status: bool,
 }
 
 pub async fn run_session<S>(
@@ -1267,9 +1298,33 @@ where
     let banner_lines = banner
         .lines(cols)
         .unwrap_or_else(|| wrap_cells(&text.banner_fallback, cols));
+    // 状态块（原版 `move(t_lines - 4, 0)` 打的那两行）贴在底部、提示行的上面。
+    // 关掉 `login_status` 就整个不出现，banner 照常填满。
+    let now_ts = time::OffsetDateTime::now_utc().unix_timestamp();
+    let active = talks.lock().await.online_peers().len() + 1; // 含本次连接（原版 `activeuser`）
+    let users = PasswdFile::open(site.root().join(".PASSWDS")).map_or(0, |file| file.len());
+    let status = {
+        let mut stats = shared.stats.lock().await;
+        stats.observe(active, now_ts);
+        if shared.show_login_status {
+            crate::stats::status_lines(
+                &text,
+                &stats,
+                &crate::stats::Snapshot {
+                    site: &info.name,
+                    active,
+                    max_active: shared.max_active,
+                    users,
+                    now: now_ts,
+                },
+            )
+        } else {
+            Vec::new()
+        }
+    };
     // 提示必须落在最后一行（原版 `move(t_lines - 1, 0)` 在那儿问帐号），
-    // 所以 banner 只能填到倒数第二行为止。
-    let last = rows - 1;
+    // 所以 banner 只能填到状态块上面为止。
+    let last = rows - 1 - status.len();
     for line in banner_lines {
         if lines.len() >= last {
             break;
@@ -1277,6 +1332,7 @@ where
         lines.push(line);
     }
     lines.resize(last, String::new());
+    lines.extend(status);
     lines.push(text.banner_anykey.clone());
     conn.draw(&lines).await?;
 
@@ -1284,22 +1340,22 @@ where
         return Ok(());
     };
     let login_start = time::OffsetDateTime::now_utc().unix_timestamp();
+    if !user.guest {
+        shared.pg.send(crate::stats::Event::Login {
+            userid: user.userid.clone(),
+            host: from.clone(),
+            now: login_start,
+        });
+    }
     let display = if user.guest {
         text.guest_name.clone()
     } else {
         user.userid.clone()
     };
 
-    // `main.c`：`if (file_exist("Welcome2")) ansimore2("Welcome2", 1, 0, 24);`
-    // 登录后自动放一次进站画面，路径相对 bbshome 根，缺文件就静默跳过。
-    crate::welcome::show_file(
-        &mut conn,
-        &site.root().join(crate::welcome::ROOT_WELCOME2),
-        &text,
-    )
-    .await?;
-
     // 在线表就是“谁能被呼叫”：对聊靠它判断对方在不在，下线时解除配对。
+    // 登记放在 Welcome2 **之前**：原版 `login.c` 也是先进 utmp 再放欢迎画面，
+    // 这样别人看到的上站人数把「正在看 Welcome2 的人」也算进去。
     if !user.guest {
         let nick = if user.nick.is_empty() {
             user.userid.clone()
@@ -1313,6 +1369,16 @@ where
             time::OffsetDateTime::now_utc().unix_timestamp(),
         );
     }
+
+    // `main.c`：`if (file_exist("Welcome2")) ansimore2("Welcome2", 1, 0, 24);`
+    // 登录后自动放一次进站画面，路径相对 bbshome 根，缺文件就静默跳过。
+    crate::welcome::show_file(
+        &mut conn,
+        &site.root().join(crate::welcome::ROOT_WELCOME2),
+        &text,
+    )
+    .await?;
+
     board_loop(&mut conn, &site, &text, &user, &info, hub, talks).await?;
     talks.lock().await.leave(&user.userid);
 
@@ -1366,6 +1432,21 @@ where
                 }
             }
         }
+    }
+    if !user.guest {
+        shared.pg.send(crate::stats::Event::Logout {
+            userid: user.userid.clone(),
+            now,
+        });
+        // 退站顺手写一次日快照：重启后「最高人数记录」还能读回来。
+        let stats = shared.stats.lock().await;
+        shared.pg.send(crate::stats::Event::Day {
+            day: now.div_euclid(86_400),
+            max_user: i32::try_from(stats.max_user()).unwrap_or(i32::MAX),
+            max_today: i32::try_from(stats.max_today()).unwrap_or(i32::MAX),
+            active: i32::try_from(active.saturating_sub(1)).unwrap_or(i32::MAX),
+            total: i64::try_from(users).unwrap_or(i64::MAX),
+        });
     }
     let _ = conn.stream.shutdown().await;
     Ok(())

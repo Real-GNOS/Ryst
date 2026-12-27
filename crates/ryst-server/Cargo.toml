@@ -26,6 +26,7 @@ toml.workspace = true
 thiserror.workspace = true
 fs2.workspace = true
 encoding_rs.workspace = true
+tokio-postgres = { version = "0.7.19", default-features = false, features = ["runtime"] }
 
 [dev-dependencies]
 time.workspace = true
