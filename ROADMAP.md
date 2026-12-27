@@ -222,6 +222,15 @@ M2 刻意顺延（写进未做项，不是遗漏）：编辑器区块选择/剪�
       `docs/records/stats.md`
 - [ ] PostgreSQL 真库路径验证（本机没有 pg，只测了连不上的降级）；一小时一次的 `Day` 定时快照
       （现在只在退站时写）
+- [x] **telnet 四项按 YTHT 口径对齐**（`docs/records/telnet.md`）：
+      `greeting()` 就是原版默认那五项（`WILL ECHO`/`WILL SGA`/`WILL BINARY`/`DO NAWS`/`DO BINARY`），
+      不再主动 `DO TTYPE`；只有对端 `WILL TTYPE` 才按 `tmachine.c:80-89` 回 `SB TTYPE SEND`。
+      `clamp_window()` 照 `do_naws()` 夹取（列 80..240 夹、行越界一律回 24）。
+      子协商负载与用户输入彻底分开（`MAX_SUB=64`，超长整段作废，绝不漏进输入）。
+      输出 `0xFF → IAC IAC`（`io.c:116-156`），`Conn::write_bytes` 统一走它。
+      `LOGIN_TIMEOUT` 60s（`main.c:425-428`）、`IDLE_TIMEOUT` 3000s（`bbsconfig.h.in:101`，
+      `PERM_NOTIMEOUT` 豁免）、`MAXACTIVERUN` 真拒绝（`main.c:486-490`，放 `etc/loginfull` 再退站）；
+      进用户列表先踢超时者（`list.c:998-1009`），`board_loop` 每屏 `touch` 保证 `lasttime` 可信
 - [x] **离站画面**（`Q_Goodbye()` + `goodbye.c`）：`~/notes`（`DEF_OUTNOTE` 0o100000）→
       `~/logout`（`DEF_LOGOUT` 0o400000）→ 全站 `etc/logout`，均按 `@logout@`/`@login@`
       分段、段号 `numlogins % 段数 + 1`；`$tag` 17 个变量按 cell 宽度左对齐补空格；

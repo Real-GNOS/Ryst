@@ -33,6 +33,7 @@ serve-failed = 啟動失敗：{ $error }
 login-userid = 使用者名稱（直接按 Enter＝訪客）：
 login-password = 密碼：
 login-failed = 沒有這個使用者，或者密碼不對。
+login-full = 本站人數已滿，請稍後再來。
 login-des = 這個帳號用的是舊的 DES 密碼，Ryst 還沒支援；請找站長改密碼。
 login-welcome = 歡迎，{ $user }（{ $level }）。
 guest-name = 訪客

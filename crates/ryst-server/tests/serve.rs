@@ -153,6 +153,8 @@ async fn serve_draws_banner_and_closes_on_keypress() {
         login_status: true,
         max_active: 1024,
         database_url: String::new(),
+        login_timeout: 60,
+        idle_timeout: 60 * 50,
     };
 
     let listener = TcpListener::bind("127.0.0.1:0")

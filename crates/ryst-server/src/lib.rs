@@ -103,6 +103,10 @@ pub struct Config {
     pub max_active: usize,
     /// 可选 PostgreSQL 连接串；空串＝不连，统计只留在进程内。
     pub database_url: String,
+    /// 登录屏等待秒数（原版 `LOGIN_TIMEOUT = 60*1`）；0＝不限。
+    pub login_timeout: u64,
+    /// 空闲秒数（原版 `IDLE_TIMEOUT = 60*50`）；0＝不限。`PERM_NOTIMEOUT` 永远豁免。
+    pub idle_timeout: u64,
 }
 
 impl Default for Config {
@@ -118,6 +122,8 @@ impl Default for Config {
             login_status: true,
             max_active: 1024,
             database_url: String::new(),
+            login_timeout: 60,
+            idle_timeout: 60 * 50,
         }
     }
 }
@@ -135,6 +141,8 @@ struct RawConfig {
     login_status: Option<bool>,
     max_active: Option<usize>,
     database_url: Option<String>,
+    login_timeout: Option<u64>,
+    idle_timeout: Option<u64>,
 }
 
 impl Config {
@@ -174,6 +182,12 @@ impl Config {
         }
         if let Some(v) = raw.database_url {
             config.database_url = v;
+        }
+        if let Some(v) = raw.login_timeout {
+            config.login_timeout = v;
+        }
+        if let Some(v) = raw.idle_timeout {
+            config.idle_timeout = v;
         }
         Ok(config)
     }
@@ -374,6 +388,8 @@ pub async fn serve_on(listener: TcpListener, config: Config) -> Result<(), Serve
         pg,
         max_active: config.max_active,
         show_login_status: config.login_status,
+        login_timeout: config.login_timeout,
+        idle_timeout: config.idle_timeout,
     };
     let info = SiteInfo {
         name: config.site_name.clone(),

@@ -390,6 +390,8 @@ fn config_of(dir: &Path) -> Config {
         login_status: true,
         max_active: 1024,
         database_url: String::new(),
+        login_timeout: 60,
+        idle_timeout: 60 * 50,
     }
 }
 

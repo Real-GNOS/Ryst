@@ -81,6 +81,8 @@ lang    = "zh-CN"
 login_status = true             # 登录屏打「上站人数 / 持续运行 / 最高人数」，关掉就不打
 max_active   = 1024             # 上站人数上限（原版 MAXACTIVERUN）
 database_url = ""               # 可选：postgres://… ，把会话与每日峰值旁路记到 PostgreSQL
+login_timeout = 60              # 登录屏等几秒就断（原版 LOGIN_TIMEOUT）；0＝不限
+idle_timeout  = 3000            # 登录后空闲几秒就断（原版 IDLE_TIMEOUT 60*50）；0＝不限
 ```
 
 状态：`ryst serve` 已可跑（M1 只读）——协商 telnet 选项、按 NAWS 拿窗口、画 banner，

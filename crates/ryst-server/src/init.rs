@@ -282,6 +282,14 @@ pub fn create_site(options: &Options) -> Result<Created, ServerError> {
             "\n  {name} 注册须知\n\n  1. 本站为测试站，请勿发布违法内容。\n  2. 代号用英文字母开头，其余字母或数字（2-13 字节）。\n  3. 中文请写在昵称里（最多 39 字节，约 19 个汉字）。\n  4. 注册后需站务审核通过才能发帖。\n\n  按任意键继续。\n"
         ),
     )?;
+    // 满员画面：`src/main.c:486-490`，`activeuser >= MAXACTIVERUN` 时放这个再退站。
+    write_gbk(
+        &bbshome.join("etc/loginfull"),
+        &format!(
+            "\n  {name} 现在人满了。\n\n  本站同时在线上限已到，请过一会儿再来。\n\n  按任意键离开。\n"
+        ),
+    )?;
+
     // 禁用代号表：原版两张（整名、子串），空文件就是不禁。
     write_gbk(&bbshome.join("etc/badname0"), "")?;
     write_gbk(&bbshome.join("etc/badname"), "")?;

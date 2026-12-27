@@ -48,6 +48,8 @@ pub struct SessionText {
     pub login_password: String,
     /// 用户名/口令不对。
     pub login_failed: String,
+    /// 站点满员（`etc/loginfull` 缺文件时的兜底）。
+    pub login_full: String,
     /// DES 老账号。
     pub login_des: String,
     /// 欢迎语模板，`{user}` 会被替换。
@@ -563,6 +565,7 @@ impl SessionText {
             login_userid: i18n.text("login-userid", None),
             login_password: i18n.text("login-password", None),
             login_failed: i18n.text("login-failed", None),
+            login_full: i18n.text("login-full", None),
             login_des: i18n.text("login-des", None),
             welcome: {
                 // 两个占位（用户名 + 等级）都要先被 Fluent 渲染成字面量 `{name}`。
@@ -977,6 +980,12 @@ pub(crate) struct Conn<S> {
     eof: bool,
     /// 上一个字节是 `\r`，下一个若是 `\n`/`\0` 就吞掉（telnet NVT 的 CR LF / CR NUL）。
     pending_cr: bool,
+    /// 空闲上限（`IDLE_TIMEOUT`）；`None` 表示不设（`PERM_NOTIMEOUT`）。
+    idle: Option<Duration>,
+    /// 上一次等输入是不是因为空闲到点而结束的（不是对端关闭）。
+    timed_out: bool,
+    /// `Idle timeout exceeded! Booting...` 只打一次。
+    idle_note_printed: bool,
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
@@ -989,18 +998,47 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
             rows: ryst_tui::ROWS,
             eof: false,
             pending_cr: false,
+            idle: None,
+            timed_out: false,
+            idle_note_printed: false,
         }
     }
 
     async fn write_str(&mut self, text: &str) -> io::Result<()> {
-        self.stream.write_all(text.as_bytes()).await?;
+        self.write_bytes(text.as_bytes()).await
+    }
+
+    /// 写出一段字节，先把 `0xFF` 翻成 `IAC IAC`（`src/io.c:116-156`）。
+    ///
+    /// telnet 里 `0xFF` 是命令引导，正文出现必须双写；现在只发 UTF-8 撞不上，
+    /// 但 GBK 站编码 / 二进制粘贴一生效就会撞上，这条按原版先补齐。
+    async fn write_bytes(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let escaped = ryst_telnet::escape_out(bytes);
+        self.stream.write_all(&escaped).await?;
         self.stream.flush().await
     }
 
     /// 读一轮字节。返回 `false` 表示对端已关闭。
     async fn pump(&mut self) -> io::Result<bool> {
         let mut buf = [0u8; 1024];
-        let n = self.stream.read(&mut buf).await?;
+        let read = match self.idle {
+            Some(limit) => match tokio::time::timeout(limit, self.stream.read(&mut buf)).await {
+                Ok(read) => read,
+                Err(_) => {
+                    // `hit_alarm_clock()`：空闲到点，打一行**英文**原话（原版就是字面量，
+                    // 不走站点语言）再断开。
+                    self.timed_out = true;
+                    if !self.idle_note_printed {
+                        self.idle_note_printed = true;
+                        self.write_str("\r\nIdle timeout exceeded! Booting...\r\n")
+                            .await?;
+                    }
+                    return Ok(false);
+                }
+            },
+            None => self.stream.read(&mut buf).await,
+        };
+        let n = read?;
         if n == 0 {
             self.eof = true;
             return Ok(false);
@@ -1008,9 +1046,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
         for event in self.codec.feed(&buf[..n]) {
             match event {
                 Event::Data(bytes) => self.queue.extend_from_slice(&bytes),
+                // codec 已按 `do_naws()` 夹好（80..240 列、24..100 行），这里原样收。
                 Event::WindowSize { cols, rows } => {
-                    self.cols = usize::from(cols).max(20);
-                    self.rows = usize::from(rows).max(6);
+                    self.cols = usize::from(cols);
+                    self.rows = usize::from(rows);
                 }
                 Event::TerminalType(_) | Event::Option { .. } => {}
             }
@@ -1083,7 +1122,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
                 other => {
                     line.push(other);
                     if echo {
-                        self.stream.write_all(&[other]).await?;
+                        self.write_bytes(&[other]).await?;
                         self.stream.flush().await?;
                     }
                 }
@@ -1120,7 +1159,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
                 }
                 other => {
                     line.push(other);
-                    self.stream.write_all(&[other]).await?;
+                    self.write_bytes(&[other]).await?;
                     self.stream.flush().await?;
                 }
             }
@@ -1159,7 +1198,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
                 }
                 other => {
                     line.push(other);
-                    self.stream.write_all(&[other]).await?;
+                    self.write_bytes(&[other]).await?;
                     self.stream.flush().await?;
                 }
             }
@@ -1257,6 +1296,10 @@ pub struct Shared {
     pub max_active: usize,
     /// 登录屏要不要打状态块（`config.login_status`）。
     pub show_login_status: bool,
+    /// 登录屏等待秒数（`config.login_timeout`，0＝不限）。
+    pub login_timeout: u64,
+    /// 空闲秒数（`config.idle_timeout`，0＝不限）。
+    pub idle_timeout: u64,
 }
 
 pub async fn run_session<S>(
@@ -1271,12 +1314,16 @@ pub async fn run_session<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let hub = &shared.hub;
     let talks = &shared.talks;
     let mut conn = Conn::new(stream);
     conn.stream.write_all(&conn.codec.greeting()).await?;
     // 给客户端 300ms 把 NAWS/TTYPE 送过来；拿不到就按 80×24。
     let _ = tokio::time::timeout(Duration::from_millis(300), conn.pump()).await;
+    // 登录阶段先挂登录超时（`src/main.c:425-428` 的 `alarm(LOGIN_TIMEOUT)`）。
+    conn.idle = match shared.login_timeout {
+        0 => None,
+        secs => Some(Duration::from_secs(secs)),
+    };
 
     // 登录屏，自顶向下拼：
     //
@@ -1302,6 +1349,18 @@ where
     // 关掉 `login_status` 就整个不出现，banner 照常填满。
     let now_ts = time::OffsetDateTime::now_utc().unix_timestamp();
     let active = talks.lock().await.online_peers().len() + 1; // 含本次连接（原版 `activeuser`）
+    // `src/main.c:486-490`：`activeuser >= MAXACTIVERUN` → 放 `etc/loginfull` → 睡 1 秒 → 退站。
+    if active > shared.max_active {
+        let full = site.root().join("etc/loginfull");
+        let message = std::fs::read(&full).map_or_else(
+            |_| text.login_full.clone(),
+            |bytes| crate::decode_site_text(&bytes),
+        );
+        conn.draw(&message.lines().map(str::to_owned).collect::<Vec<_>>())
+            .await?;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        return Ok(());
+    }
     let users = PasswdFile::open(site.root().join(".PASSWDS")).map_or(0, |file| file.len());
     let status = {
         let mut stats = shared.stats.lock().await;
@@ -1339,6 +1398,13 @@ where
     let Some(user) = login(&mut conn, &site, &text, true, &from).await? else {
         return Ok(());
     };
+    // 登录后换成空闲超时（`IDLE_TIMEOUT`）；`PERM_NOTIMEOUT` / `idle_timeout=0` 不设。
+    conn.idle =
+        if shared.idle_timeout == 0 || user.userlevel & ryst_admin::perms::PERM_NOTIMEOUT != 0 {
+            None
+        } else {
+            Some(Duration::from_secs(shared.idle_timeout))
+        };
     let login_start = time::OffsetDateTime::now_utc().unix_timestamp();
     if !user.guest {
         shared.pg.send(crate::stats::Event::Login {
@@ -1379,7 +1445,7 @@ where
     )
     .await?;
 
-    board_loop(&mut conn, &site, &text, &user, &info, hub, talks).await?;
+    board_loop(&mut conn, &site, &text, &user, &info, &shared).await?;
     talks.lock().await.leave(&user.userid);
 
     // `Q_Goodbye()`：先放离站画面（自己的 `notes`/`logout`，退到全站 `etc/logout`），
@@ -1682,12 +1748,13 @@ async fn board_loop<S>(
     text: &SessionText,
     user: &SessionUser,
     info: &SiteInfo,
-    hub: &std::sync::Arc<tokio::sync::Mutex<ryst_chat::Hub>>,
-    talks: &std::sync::Arc<tokio::sync::Mutex<ryst_chat::talk::Talks>>,
+    shared: &Shared,
 ) -> io::Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
+    let hub = &shared.hub;
+    let talks = &shared.talks;
     // 版面列表就是原版的 `READBRD`（览遍天下）：在线表的“动态”列读这个。
     talks.lock().await.touch(
         &user.userid,
@@ -1717,6 +1784,13 @@ where
     };
     let mut page = 0usize;
     loop {
+        // 每次回到版面列表都算一次动作：`lasttime` 是用户列表判超时的唯一依据
+        // （`list.c:998-1009`），不刷新就会把正在翻页的人当成挂机的踢掉。
+        talks.lock().await.touch(
+            &user.userid,
+            ryst_chat::mode::READBRD,
+            time::OffsetDateTime::now_utc().unix_timestamp(),
+        );
         let names: Vec<String> = boards
             .iter()
             .map(|header| String::from_utf8_lossy(header.name()).into_owned())
@@ -1831,7 +1905,7 @@ where
             continue;
         }
         if entry == "w" {
-            if user_list(conn, site, text, user, talks).await? {
+            if user_list(conn, site, text, user, talks, shared.idle_timeout).await? {
                 return Ok(());
             }
             continue;
@@ -3519,7 +3593,7 @@ where
                 }
                 other => {
                     line.push(other);
-                    conn.stream.write_all(&[other]).await?;
+                    conn.write_bytes(&[other]).await?;
                     conn.stream.flush().await?;
                 }
             },
@@ -3863,6 +3937,7 @@ async fn user_list<S>(
     text: &SessionText,
     user: &SessionUser,
     talks: &std::sync::Arc<tokio::sync::Mutex<ryst_chat::talk::Talks>>,
+    idle_timeout: u64,
 ) -> io::Result<bool>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -3881,6 +3956,40 @@ where
                 .lock()
                 .await
                 .touch(&user.userid, ryst_chat::mode::LUSERS, now);
+        }
+        // `list.c:998-1009`：进列表先扫一遍在线表，超过 `IDLE_TIMEOUT` 的踢掉
+        // （原版 `ext_idle` 时按 ×3 算，这里统一用 `config.idle_timeout`）。
+        // `PERM_NOTIMEOUT`（站务）豁免——原版 utmp 里有 `userlevel`，Ryst 的 Peer 没有，
+        // 就按 `.PASSWDS` 现查，只查命中的那几个，代价可以忽略。
+        if idle_timeout > 0 {
+            let now = time::OffsetDateTime::now_utc().unix_timestamp();
+            let limit = i64::try_from(idle_timeout).unwrap_or(i64::MAX);
+            let stale: Vec<String> = {
+                let table = talks.lock().await;
+                table
+                    .online_peers()
+                    .into_iter()
+                    .filter(|peer| peer.userid != user.userid)
+                    .filter(|peer| now.saturating_sub(peer.lasttime) > limit)
+                    .map(|peer| peer.userid)
+                    .collect()
+            };
+            if !stale.is_empty() {
+                let passwd = PasswdFile::open(site.root().join(".PASSWDS")).ok();
+                let mut table = talks.lock().await;
+                for id in stale {
+                    let exempt = passwd.as_ref().is_some_and(|file| {
+                        find_user(file, id.as_bytes())
+                            .and_then(|index| file.get(index).ok())
+                            .is_some_and(|record| {
+                                record.userlevel & ryst_admin::perms::PERM_NOTIMEOUT != 0
+                            })
+                    });
+                    if !exempt {
+                        table.kick(&id);
+                    }
+                }
+            }
         }
         // 好友名单每次进来读一次：`friends` 是磁盘契约，别缓存。
         let friends =

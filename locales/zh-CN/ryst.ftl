@@ -34,6 +34,7 @@ serve-failed = 启动失败：{ $error }
 login-userid = 用户名（直接回车＝游客）：
 login-password = 口令：
 login-failed = 没有这个用户，或者口令不对。
+login-full = 本站人数已满，请稍后再来。
 login-des = 这个账号用的是老的 DES 口令，Ryst 还没支持；请找站长改口令。
 login-welcome = 欢迎，{ $user }（{ $level }）。
 guest-name = 游客
