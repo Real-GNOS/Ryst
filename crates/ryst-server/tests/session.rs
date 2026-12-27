@@ -1787,3 +1787,80 @@ async fn user_list_shows_self_and_locks_layout() {
     client.send("q").await;
     client.expect("版面列表").await;
 }
+
+/// `deal_key` 的其余分支：排序、查找、加好友、好友模式、踢人。
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn user_list_ops_sort_search_friend_kick() {
+    let dir = tempdir("userlist-ops");
+    let bbshome = fixture(&dir, 0x1234_abcd, false);
+    add_user(&bbshome, b"bob", 0x2345_6789, "secret2");
+    // `test` 要是站长，`k` 才踢得动别人。
+    let mut passwd = PasswdFile::open(bbshome.join(".PASSWDS")).unwrap();
+    let index = passwd.find(b"test").unwrap();
+    let mut rec = passwd.get(index).unwrap();
+    rec.userlevel |= 0o040000; // PERM_SYSOP
+    passwd.set(index, &rec).unwrap();
+    passwd.save().unwrap();
+
+    let (addr, listener) = start(&dir, bbshome.clone()).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    // bob 先上线，停在版面列表里等被踢。
+    let mut bob = Client::connect(addr).await;
+    bob.expect("测试站").await;
+    bob.login("bob", "secret2").await;
+    bob.expect("版面列表").await;
+
+    let mut me = Client::connect(addr).await;
+    me.expect("测试站").await;
+    me.login("test", "secret").await;
+    me.expect("版面列表").await;
+    me.send("w").await;
+    me.expect("环顾四方").await;
+
+    // `a`：轮换排序（默认按代号 → 按来源）。
+    me.send("a").await;
+    me.expect("环顾四方").await;
+    me.send("a").await;
+    me.expect("环顾四方").await;
+    me.send("a").await;
+    me.expect("环顾四方").await;
+
+    // `/` 查找：方式 A + 关键词 `bob`。默认顺序 bob 在 test 前，编号 1。
+    me.send("/").await;
+    me.expect("查找方式").await;
+    me.send("A\r").await;
+    me.expect("搜寻的 ID").await;
+    me.send("bob\r").await;
+    me.expect("环顾四方").await;
+
+    // 选中 + 加好友 + 确认。
+    me.send("1\r").await;
+    me.expect("环顾四方").await;
+    me.send("o\r").await;
+    me.expect("加入好友名单").await;
+    me.send("\r").await;
+    me.expect("列入好友名单").await;
+
+    // `c` 好友模式：列表里只剩 bob。
+    me.send("c").await;
+    me.expect("环顾四方").await;
+    me.send("c").await;
+    me.expect("环顾四方").await;
+
+    // 踢人。
+    me.send("1\r").await;
+    me.expect("环顾四方").await;
+    me.send("k\r").await;
+    me.expect("踢出站外吗").await;
+    me.send("\r").await;
+    me.expect("已被踢出站外").await;
+
+    // 被踢的会话自己发现并退出。
+    bob.expect("请出本站").await;
+}

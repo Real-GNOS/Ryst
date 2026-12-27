@@ -174,6 +174,54 @@ pub struct SessionText {
     pub reg_failed: String,
     /// `mode-*` 的译文表（在线表的“动态”列用，key 是 Fluent id）。
     pub mode_names: std::collections::HashMap<String, String>,
+    /// 被站务踢出本站。
+    pub kicked_out: String,
+    /// 好友模式下没人在线。
+    pub userlist_friend_empty: String,
+    /// 搜索结果为空。
+    pub userlist_search_none: String,
+    /// 还没选人。
+    pub userlist_no_select: String,
+    /// 不能踢自己。
+    pub userlist_kick_self: String,
+    /// 没有站务权限却想踢人。
+    pub userlist_kick_denied: String,
+    /// 踢人确认，`{user}`。
+    pub userlist_kick_ask: String,
+    /// 踢成功，`{user}`。
+    pub userlist_kick_done: String,
+    /// 踢失败，`{user}`。
+    pub userlist_kick_failed: String,
+    /// 加好友确认，`{user}`。
+    pub userlist_friend_add_ask: String,
+    /// 加好友成功，`{user}`。
+    pub userlist_friend_add_done: String,
+    /// 已在好友名单，`{user}`。
+    pub userlist_friend_add_already: String,
+    /// 删好友确认，`{user}`。
+    pub userlist_friend_del_ask: String,
+    /// 删好友成功，`{user}`。
+    pub userlist_friend_del_done: String,
+    /// 本来就不在好友名单，`{user}`。
+    pub userlist_friend_del_none: String,
+    /// 游客不能改好友名单。
+    pub userlist_guest_denied: String,
+    /// 查找方式提示。
+    pub userlist_search_way: String,
+    /// 按 ID 查。
+    pub userlist_search_id: String,
+    /// 按昵称查。
+    pub userlist_search_nick: String,
+    /// 按 IP 查。
+    pub userlist_search_ip: String,
+    /// `askyn()` 的后缀：`（回车＝是／n＝否）`。
+    pub ask_yn: String,
+    /// 排序方式：按代号。
+    pub sort_id: String,
+    /// 排序方式：按来源。
+    pub sort_ip: String,
+    /// 排序方式：按动态。
+    pub sort_mode: String,
     /// 使用者列表标题。
     pub userlist_title: String,
     /// 使用者列表列标题：编号。
@@ -465,6 +513,36 @@ impl SessionText {
             reg_mismatch: i18n.text("reg-mismatch", None),
             reg_ok: i18n.text("reg-ok", Some(&placeholder("user"))),
             reg_failed: i18n.text("reg-failed", Some(&placeholder("error"))),
+            kicked_out: i18n.text("kicked-out", None),
+            userlist_friend_empty: i18n.text("userlist-friend-empty", None),
+            userlist_search_none: i18n.text("userlist-search-none", None),
+            userlist_no_select: i18n.text("userlist-no-select", None),
+            userlist_kick_self: i18n.text("userlist-kick-self", None),
+            userlist_kick_denied: i18n.text("userlist-kick-denied", None),
+            userlist_kick_ask: i18n.text("userlist-kick-ask", Some(&placeholder("user"))),
+            userlist_kick_done: i18n.text("userlist-kick-done", Some(&placeholder("user"))),
+            userlist_kick_failed: i18n.text("userlist-kick-failed", Some(&placeholder("user"))),
+            userlist_friend_add_ask: i18n
+                .text("userlist-friend-add-ask", Some(&placeholder("user"))),
+            userlist_friend_add_done: i18n
+                .text("userlist-friend-add-done", Some(&placeholder("user"))),
+            userlist_friend_add_already: i18n
+                .text("userlist-friend-add-already", Some(&placeholder("user"))),
+            userlist_friend_del_ask: i18n
+                .text("userlist-friend-del-ask", Some(&placeholder("user"))),
+            userlist_friend_del_done: i18n
+                .text("userlist-friend-del-done", Some(&placeholder("user"))),
+            userlist_friend_del_none: i18n
+                .text("userlist-friend-del-none", Some(&placeholder("user"))),
+            userlist_guest_denied: i18n.text("userlist-guest-denied", None),
+            userlist_search_way: i18n.text("userlist-search-way", None),
+            userlist_search_id: i18n.text("userlist-search-id", None),
+            userlist_search_nick: i18n.text("userlist-search-nick", None),
+            userlist_search_ip: i18n.text("userlist-search-ip", None),
+            ask_yn: i18n.text("ask-yn", None),
+            sort_id: i18n.text("sort-id", None),
+            sort_ip: i18n.text("sort-ip", None),
+            sort_mode: i18n.text("sort-mode", None),
             mode_names: mode_names(i18n),
             userlist_title: i18n.text("userlist-title", None),
             userlist_col_index: i18n.text("userlist-col-index", None),
@@ -1085,6 +1163,12 @@ async fn board_loop<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
+    // 版面列表就是原版的 `READBRD`（览遍天下）：在线表的“动态”列读这个。
+    talks.lock().await.touch(
+        &user.userid,
+        ryst_chat::mode::READBRD,
+        time::OffsetDateTime::now_utc().unix_timestamp(),
+    );
     let boards = match site.boards() {
         Ok(boards) => boards,
         Err(error) => {
@@ -1175,6 +1259,11 @@ where
                 answer_page(conn, text, user, talks, &page).await?;
                 continue;
             }
+            ListInput::Kicked => {
+                conn.draw(std::slice::from_ref(&text.kicked_out)).await?;
+                let _ = conn.read_byte().await?;
+                return Ok(());
+            }
         };
         let input = trim(&line);
         let entry = String::from_utf8_lossy(&input).into_owned();
@@ -1213,7 +1302,9 @@ where
             continue;
         }
         if entry == "w" {
-            user_list(conn, site, text, user, talks).await?;
+            if user_list(conn, site, text, user, talks).await? {
+                return Ok(());
+            }
             continue;
         }
         let Ok(choice) = entry.parse::<usize>() else {
@@ -2841,6 +2932,8 @@ enum ListInput {
     Line(Vec<u8>),
     Eof,
     Page(ryst_chat::talk::Page),
+    /// 被站务踢了（`killer.c` 的 `SIGHUP` 等价物）。
+    Kicked,
 }
 
 /// 跟 [`Conn::read_command`] 一样的手感，但每 200ms 抬头看一眼有没有人呼叫我。
@@ -2864,6 +2957,12 @@ where
                 b'W' if line.is_empty() => return Ok(ListInput::Line(vec![b'W'])),
                 // 小写 `w` = 环顾四方，原版也是单键。
                 b'w' if line.is_empty() => return Ok(ListInput::Line(vec![b'w'])),
+                // 使用者列表的开关类键：`c` 好友模式、`a` 排序，都是单键。
+                b'c' if line.is_empty() => return Ok(ListInput::Line(vec![b'c'])),
+                b'a' if line.is_empty() => return Ok(ListInput::Line(vec![b'a'])),
+                // `/` 向下找、`?` 向上找（`deal_key` 里也是单键）。
+                b'/' if line.is_empty() => return Ok(ListInput::Line(vec![b'/'])),
+                b'?' if line.is_empty() => return Ok(ListInput::Line(vec![b'?'])),
                 b'\r' | b'\n' => {
                     conn.eat_line_tail();
                     conn.write_str("\r\n").await?;
@@ -2883,7 +2982,11 @@ where
             Ok(Ok(None)) => return Ok(ListInput::Eof),
             Ok(Err(error)) => return Err(error),
             Err(_) => {
-                if let Some(page) = talks.lock().await.pending(userid).cloned() {
+                let talks = talks.lock().await;
+                if talks.kicked(userid) {
+                    return Ok(ListInput::Kicked);
+                }
+                if let Some(page) = talks.pending(userid).cloned() {
                     return Ok(ListInput::Page(page));
                 }
             }
@@ -3172,24 +3275,52 @@ where
     Ok(())
 }
 
-/// 「环顾四方」使用者列表（`list.c` 的 `show_userlist()` / `do_userlist()`）。
+/// 使用者列表的排序方式（`list.c` 的 `sortmode` / `cmpuinfo()`）。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SortMode {
+    /// 按 `userid`（`sortmode == 0`）。
+    Id,
+    /// 按来源 IP（`sortmode == 2`）。
+    Ip,
+    /// 按动态（`sortmode == 3`）。
+    Mode,
+}
+
+impl SortMode {
+    /// `a` / Tab 轮换：`0 → 1 → 2 → 3 → 0`，`1`（字母）与 `0` 都是按 `userid`，
+    /// 所以这里只保留三个有区别的档位。
+    fn next(self) -> Self {
+        match self {
+            Self::Id => Self::Ip,
+            Self::Ip => Self::Mode,
+            Self::Mode => Self::Id,
+        }
+    }
+}
+
+/// 「环顾四方」使用者列表（`list.c` 的 `show_userlist()` / `do_userlist()` / `choose()`）。
 ///
-/// 数据源是进程内在线表 [`ryst_chat::talk::Talks`]（原版 `utmpshm` 的等价物）；
-/// 在线表的成员、来源、动态、时间都由每个会话自己上报，`w` 只是读它。
+/// 数据源是进程内在线表 [`ryst_chat::talk::Talks`]（原版 `utmpshm` 的等价物）。
+/// 键位按 `choose()` 的模型来：屏幕上方是列表，**当前选中行**由数字决定（原版是光标
+/// `num`，这里没有光标，就用“数字 + 回车”选），然后 `k`/`o`/`d` 作用在选中行上。
+///
+/// 返回 `Ok(true)` 表示自己已经被站务踢出，调用方要结束整个会话。
 async fn user_list<S>(
     conn: &mut Conn<S>,
     site: &Site,
     text: &SessionText,
     user: &SessionUser,
     talks: &std::sync::Arc<tokio::sync::Mutex<ryst_chat::talk::Talks>>,
-) -> io::Result<()>
+) -> io::Result<bool>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     let mut page = 0usize;
-    // 好友名单每次进来读一次：`friends` 是磁盘契约，别缓存。
-    let friends =
-        ryst_records::overrides::open_home_file(site.root(), user.userid.as_bytes(), "friends");
+    let mut selected: Option<usize> = None;
+    let mut friend_only = false;
+    let mut sort = SortMode::Id;
+    let mut notice = String::new();
+    let is_sysop = ryst_admin::Perms::new(user.userlevel).sysop();
     loop {
         // 自己现在在看列表。
         {
@@ -3199,13 +3330,37 @@ where
                 .await
                 .touch(&user.userid, ryst_chat::mode::LUSERS, now);
         }
-        let peers = talks.lock().await.online_peers();
+        // 好友名单每次进来读一次：`friends` 是磁盘契约，别缓存。
+        let friends =
+            ryst_records::overrides::open_home_file(site.root(), user.userid.as_bytes(), "friends");
+        let mut peers = talks.lock().await.online_peers();
+        if friend_only {
+            peers.retain(|peer| {
+                friends
+                    .as_ref()
+                    .is_some_and(|file| file.contains(peer.userid.as_bytes()))
+            });
+        }
+        match sort {
+            SortMode::Id => peers.sort_by(|a, b| a.userid.cmp(&b.userid)),
+            SortMode::Ip => peers.sort_by(|a, b| a.from.cmp(&b.from).then(a.userid.cmp(&b.userid))),
+            SortMode::Mode => {
+                peers.sort_by(|a, b| a.mode.cmp(&b.mode).then(a.userid.cmp(&b.userid)))
+            }
+        }
         let now = time::OffsetDateTime::now_utc().unix_timestamp();
         // 原版 `BBS_PAGESIZE` 是 `t_lines - 4`：标题、空行、列标题、提示行各占一行。
         let per_page = conn.rows.saturating_sub(4).max(1);
         let pages = peers.len().div_ceil(per_page).max(1);
         if page >= pages {
             page = pages - 1;
+        }
+        if let Some(index) = selected {
+            if index >= peers.len() {
+                selected = None;
+            } else {
+                page = index / per_page;
+            }
         }
 
         let mut lines: Vec<String> = Vec::with_capacity(per_page + 4);
@@ -3227,19 +3382,20 @@ where
             .take(per_page)
             .enumerate()
         {
+            let index = page * per_page + offset;
             let friend = friends
                 .as_ref()
                 .is_some_and(|file| file.contains(peer.userid.as_bytes()));
-            // `pagerchar()` / `msgchar()`：没关呼叫器就是空格，好友才有 `O`。
-            let pager = if peer_pager(talks, &peer.userid).await & ryst_chat::talk::ALL_PAGER != 0 {
+            let pager_bits = talks.lock().await.pager(&peer.userid);
+            // `pagerchar()` / `msgchar()`：全开是空格，好友才有 `O`，否则 `*`。
+            let pager = if pager_bits & ryst_chat::talk::ALL_PAGER != 0 {
                 ' '
             } else if friend {
                 'O'
             } else {
                 '*'
             };
-            let msg = if peer_pager(talks, &peer.userid).await & ryst_chat::talk::ALLMSG_PAGER != 0
-            {
+            let msg = if pager_bits & ryst_chat::talk::ALLMSG_PAGER != 0 {
                 ' '
             } else if friend {
                 'O'
@@ -3247,42 +3403,60 @@ where
                 '*'
             };
             let mode = text.mode_text(ryst_chat::mode::type_id(peer.mode));
-            lines.push(
-                ryst_tui::ytht::UserRow {
-                    index: page * per_page + offset + 1,
-                    userid: &peer.userid,
-                    nick: &peer.nick,
-                    from: &peer.from,
-                    friend,
-                    pager,
-                    msg,
-                    mode: &mode,
-                    mode_color: ryst_chat::mode::color(peer.mode),
-                    idle: &idle_text(now - peer.lasttime),
-                }
-                .render_styled(),
-            );
+            let row = ryst_tui::ytht::UserRow {
+                index: index + 1,
+                userid: &peer.userid,
+                nick: &peer.nick,
+                from: &peer.from,
+                friend,
+                pager,
+                msg,
+                mode: &mode,
+                mode_color: ryst_chat::mode::color(peer.mode),
+                idle: &idle_text(now - peer.lasttime),
+            }
+            .render_styled();
+            // 选中标记画在第 0 列：原版在那儿画 `>`（`move(3 + num - page, 0)`）。
+            if selected == Some(index) {
+                let mut marked: String = ">".to_owned();
+                marked.push_str(&row[1..]);
+                lines.push(marked);
+            } else {
+                lines.push(row);
+            }
         }
         if peers.is_empty() {
-            lines.push(text.userlist_empty.clone());
+            lines.push(if friend_only {
+                text.userlist_friend_empty.clone()
+            } else {
+                text.userlist_empty.clone()
+            });
         }
         while lines.len() < conn.rows.saturating_sub(1) {
             lines.push(String::new());
         }
-        lines.push(ryst_tui::sgr::paint(
-            ryst_tui::sgr::KEY,
-            &text.fill(
+        let hint = if notice.is_empty() {
+            text.fill(
                 &text.userlist_hint,
                 &[
                     ("page", &(page + 1).to_string()),
                     ("pages", &pages.to_string()),
                 ],
-            ),
-        ));
+            )
+        } else {
+            notice.clone()
+        };
+        lines.push(ryst_tui::sgr::paint(ryst_tui::sgr::KEY, &hint));
         conn.draw(&lines).await?;
+        notice.clear();
 
         let line = match read_command_paged(conn, talks, &user.userid).await? {
-            ListInput::Eof => return Ok(()),
+            ListInput::Eof => return Ok(false),
+            ListInput::Kicked => {
+                conn.draw(std::slice::from_ref(&text.kicked_out)).await?;
+                let _ = conn.read_byte().await?;
+                return Ok(true);
+            }
             ListInput::Line(line) => line,
             ListInput::Page(page) => {
                 answer_page(conn, text, user, talks, &page).await?;
@@ -3290,20 +3464,237 @@ where
             }
         };
         let input = trim(&line);
-        match input.as_slice() {
-            b"q" | b"Q" => return Ok(()),
-            b"" => page = (page + 1) % pages,
+        let entry = String::from_utf8_lossy(&input).into_owned();
+        match entry.as_str() {
+            "q" | "Q" => return Ok(false),
+            "" => {
+                page = (page + 1) % pages;
+                continue;
+            }
+            "c" | "C" => {
+                friend_only = !friend_only;
+                selected = None;
+                page = 0;
+                continue;
+            }
+            "a" | "A" => {
+                sort = sort.next();
+                selected = None;
+                page = 0;
+                continue;
+            }
+            "/" | "?" => {
+                if let Some(index) = search_online(conn, text, talks, &entry == "?").await? {
+                    selected = Some(index);
+                    // 找到的人可能在别的页：`selected` 会在下一轮把页翻过去。
+                    let peer = {
+                        let talks = talks.lock().await;
+                        talks.online_peers()
+                    };
+                    let _ = peer;
+                } else {
+                    notice = text.userlist_search_none.clone();
+                }
+                continue;
+            }
+            "k" | "K" => {
+                let Some(index) = selected else {
+                    notice = text.userlist_no_select.clone();
+                    continue;
+                };
+                let Some(peer) = online_at(talks, index).await else {
+                    selected = None;
+                    continue;
+                };
+                if peer.userid == user.userid {
+                    notice = text.userlist_kick_self.clone();
+                    continue;
+                }
+                if !is_sysop {
+                    notice = text.userlist_kick_denied.clone();
+                    continue;
+                }
+                let ask = text.fill(&text.userlist_kick_ask, &[("user", &peer.userid)]);
+                if !confirm(conn, text, &ask).await? {
+                    continue;
+                }
+                let done = talks.lock().await.kick(&peer.userid);
+                notice = text.fill(
+                    if done {
+                        &text.userlist_kick_done
+                    } else {
+                        &text.userlist_kick_failed
+                    },
+                    &[("user", &peer.userid)],
+                );
+                selected = None;
+                continue;
+            }
+            "o" | "O" | "d" | "D" => {
+                let Some(index) = selected else {
+                    notice = text.userlist_no_select.clone();
+                    continue;
+                };
+                let Some(peer) = online_at(talks, index).await else {
+                    selected = None;
+                    continue;
+                };
+                if user.guest {
+                    notice = text.userlist_guest_denied.clone();
+                    continue;
+                }
+                let adding = entry.eq_ignore_ascii_case("o");
+                let ask = text.fill(
+                    if adding {
+                        &text.userlist_friend_add_ask
+                    } else {
+                        &text.userlist_friend_del_ask
+                    },
+                    &[("user", &peer.userid)],
+                );
+                if !confirm(conn, text, &ask).await? {
+                    continue;
+                }
+                match toggle_friend(site.root(), user.userid.as_bytes(), &peer.userid, adding) {
+                    Ok(true) => {
+                        notice = text.fill(
+                            if adding {
+                                &text.userlist_friend_add_done
+                            } else {
+                                &text.userlist_friend_del_done
+                            },
+                            &[("user", &peer.userid)],
+                        );
+                    }
+                    Ok(false) => {
+                        notice = text.fill(
+                            if adding {
+                                &text.userlist_friend_add_already
+                            } else {
+                                &text.userlist_friend_del_none
+                            },
+                            &[("user", &peer.userid)],
+                        );
+                    }
+                    Err(error) => {
+                        notice = text.fill(&text.site_error, &[("error", &error)]);
+                    }
+                }
+                continue;
+            }
             _ => {}
+        }
+        // 数字：选中那一行（`choose()` 的 `number` 缓冲）。
+        if let Ok(number) = entry.parse::<usize>() {
+            if number >= 1 && number <= peers.len() {
+                selected = Some(number - 1);
+            } else {
+                notice = text.userlist_no_select.clone();
+            }
         }
     }
 }
 
-/// 某个人的呼叫器位（不在线就当全关）。
-async fn peer_pager(
+/// 在线表里第 `index` 个（按 `userid` 排序，和列表默认顺序一致）。
+async fn online_at(
     talks: &std::sync::Arc<tokio::sync::Mutex<ryst_chat::talk::Talks>>,
-    userid: &str,
-) -> u8 {
-    talks.lock().await.pager(userid)
+    index: usize,
+) -> Option<ryst_chat::talk::Peer> {
+    talks.lock().await.online_peers().into_iter().nth(index)
+}
+
+/// `UseronlineSearch()`：问方式（A/B/C）与关键词，返回在**默认顺序**里的下标。
+async fn search_online<S>(
+    conn: &mut Conn<S>,
+    text: &SessionText,
+    talks: &std::sync::Arc<tokio::sync::Mutex<ryst_chat::talk::Talks>>,
+    backward: bool,
+) -> io::Result<Option<usize>>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    conn.draw(std::slice::from_ref(&text.userlist_search_way))
+        .await?;
+    conn.write_str("> ").await?;
+    let Some(way) = conn.read_line(true).await? else {
+        return Ok(None);
+    };
+    conn.write_str("\r\n").await?;
+    let way = String::from_utf8_lossy(&trim(&way)).to_uppercase();
+    let prompt = match way.as_str() {
+        "B" => &text.userlist_search_nick,
+        "C" => &text.userlist_search_ip,
+        _ => &text.userlist_search_id,
+    };
+    conn.write_str(prompt).await?;
+    let Some(query) = conn.read_line(true).await? else {
+        return Ok(None);
+    };
+    conn.write_str("\r\n").await?;
+    let query = String::from_utf8_lossy(&trim(&query)).to_lowercase();
+    if query.is_empty() {
+        return Ok(None);
+    }
+    let peers = talks.lock().await.online_peers();
+    let hit = |peer: &ryst_chat::talk::Peer| match way.as_str() {
+        "B" => peer.nick.to_lowercase().contains(&query),
+        "C" => peer.from.to_lowercase().contains(&query),
+        _ => peer.userid.to_lowercase().contains(&query),
+    };
+    if backward {
+        peers.iter().rposition(hit)
+    } else {
+        peers.iter().position(hit)
+    }
+    .map(Some)
+    .map_or(Ok(None), Ok)
+}
+
+/// `askyn()`：回车＝是，`n`＝否。
+async fn confirm<S>(conn: &mut Conn<S>, text: &SessionText, question: &str) -> io::Result<bool>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let line = format!("{question}{}", text.ask_yn);
+    conn.draw(&[line]).await?;
+    let Some(answer) = conn.read_line(true).await? else {
+        return Ok(false);
+    };
+    conn.write_str("\r\n").await?;
+    let answer = trim(&answer);
+    Ok(!answer.eq_ignore_ascii_case(b"n"))
+}
+
+/// `addtooverride()` / `deleteoverride()`：改 `home/<X>/<id>/friends`。
+///
+/// 返回 `Ok(true)` 表示真的改了，`Ok(false)` 表示本来就在/本来就不在。
+fn toggle_friend(
+    root: &std::path::Path,
+    me: &[u8],
+    them: &str,
+    adding: bool,
+) -> Result<bool, String> {
+    let path = ryst_records::overrides::home_file(root, me, "friends");
+    if !path.exists() {
+        if !adding {
+            return Ok(false);
+        }
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        }
+        std::fs::write(&path, []).map_err(|error| error.to_string())?;
+    }
+    let mut file =
+        ryst_records::overrides::OverrideFile::open(&path).map_err(|error| error.to_string())?;
+    let changed = if adding {
+        file.add(them.as_bytes())
+    } else {
+        file.remove(them.as_bytes())
+    };
+    if changed {
+        file.save().map_err(|error| error.to_string())?;
+    }
+    Ok(changed)
 }
 
 /// `idle_str()`：超过一小时 `h:mm`，超过一分钟 `m`，否则三个空格。

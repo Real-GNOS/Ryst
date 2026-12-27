@@ -166,7 +166,10 @@ M2 刻意顺延（写进未做项，不是遗漏）：编辑器区块选择/剪�
         在线表由 `ryst serve` 单进程持 `Talks`（`enter`/`touch` 上报来源、动态、时间），
         `modetype.c` 的 `ModeType`/`ModeColor` 搬成 `ryst_chat::mode` + Fluent `mode-*`，
         79 列版式冻结在 `docs/tui-style.md` §13，黄金 `tests/golden/user_list.txt`
-  - [ ] 使用者列表的查找（A/B/C）、排序、`k` 踢人、`c` 只看好友（`deal_key` 其余分支）
+  - [x] 使用者列表的其余分支：`c` 只看好友、`a` 轮换排序（代号/来源/动态）、
+        `/` `?` 查找（A/B/C）、`o`/`d` 加删好友（`addtooverride`/`deleteoverride`）、
+        `k` 踢人（`PERM_SYSOP`，被踢会话在 200ms 轮询里自己发现并收尾）；
+        选中行只在第 0 列画 `>`，版式其余 78 列不动（`docs/tui-style.md` §13）
   - [ ] 站务菜单 `station.c`、投票（`vote.c`）、封禁（`killer.c`）
 - [ ] `ryst-ssh`：`russh` 接入，与 telnet 共用会话层
 - [ ] `ryst-http`：`axum` 只读 Web（版面列表、文章阅读）

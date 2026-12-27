@@ -115,6 +115,8 @@ struct Slot {
     mode: u8,
     lasttime: i64,
     pager: u8,
+    /// 被站务踢了（原版 `kick_user()` 发 `SIGHUP`，这里由会话自己发现）。
+    kicked: bool,
     events: VecDeque<TalkEvent>,
     partner: Option<String>,
     page: Option<Page>,
@@ -162,6 +164,25 @@ impl Talks {
         if let Some(slot) = self.slots.get_mut(userid) {
             slot.pager = pager;
         }
+    }
+
+    /// 踢人（`killer.c` / `list.c` 的 `k`）：只置标记，会话在 200ms 轮询里自己发现。
+    ///
+    /// 返回 `false` 表示这人不在线。
+    pub fn kick(&mut self, userid: &str) -> bool {
+        match self.slots.get_mut(userid) {
+            Some(slot) => {
+                slot.kicked = true;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// 我是不是被踢了。
+    #[must_use]
+    pub fn kicked(&self, userid: &str) -> bool {
+        self.slots.get(userid).is_some_and(|slot| slot.kicked)
     }
 
     /// 下线：解除配对（对方收到 [`TalkEvent::Hangup`]），并从在线表里删掉。
