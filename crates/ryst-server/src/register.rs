@@ -26,10 +26,10 @@ pub const PERM_NEW_USER: u32 = 0o000001;
 /// `PERM_LOGINOK`：账号已通过注册审查（bit 4；`0o040000` 是 `PERM_SYSOP`，别搞混）。
 pub const PERM_LOGINOK: u32 = 0o000020;
 
-/// 代号最长（`IDLEN`）。
-pub const MAX_USERID: usize = 12;
-/// 代号最短：两个字符的 ID 在老站上基本都是保留字。
-pub const MIN_USERID: usize = 3;
+/// 代号最长（`IDLEN - 1`，`.PASSWDS` 里 14 字节定长字段）。
+pub const MAX_USERID: usize = ryst_records::id::MAX_ID_BYTES;
+/// 代号最短：`register.c` 只拒 `strlen < 2`；一个汉字两字节，所以单个汉字合法。
+pub const MIN_USERID: usize = ryst_records::id::MIN_ID_BYTES;
 /// 口令最短。
 pub const MIN_PASSWORD: usize = 4;
 /// 昵称在 `.PASSWDS` 里的字节上限（`NAMELEN - 1`）。
@@ -79,17 +79,12 @@ impl std::fmt::Display for RegisterError {
     }
 }
 
-/// 代号规则：首字符字母，其余字母或数字，长度 `3..=12`（`register.c` 的 `checkuserid` 同义）。
+/// 代号规则：**ASCII 字母开头，其余 ASCII 字母或数字**，`2..=13` 字节
+/// （见 [`ryst_records::id`]；原版 `goodgbid()` 还收汉字，Ryst 暂不支持中文代号，
+/// 中文请填昵称）。
 #[must_use]
 pub fn valid_userid(userid: &str) -> bool {
-    let bytes = userid.as_bytes();
-    if bytes.len() < MIN_USERID || bytes.len() > MAX_USERID {
-        return false;
-    }
-    if !bytes[0].is_ascii_alphabetic() {
-        return false;
-    }
-    bytes.iter().all(u8::is_ascii_alphanumeric)
+    ryst_records::id::valid_userid(userid)
 }
 
 /// `goodgbid.c` 的 `is_bad_id()`：`etc/badname0` **整名**匹配、`etc/badname` **子串**
@@ -163,12 +158,11 @@ fn append_locked(path: &Path, new: &NewUser<'_>, nick: &[u8]) -> Result<usize, R
     let file = PasswdFile::from_bytes(path.display().to_string(), bytes)
         .map_err(|error| RegisterError::Io(error.to_string()))?;
     // 大小写不敏感地查重：登录就接受大小写差异，注册必须堵住。
+    // 比较的是 **GBK 字节**（记录里就是这么存的），否则中文代号查不出重复。
+    let wanted = new.userid.as_bytes().to_vec();
     if (0..file.len()).any(|index| {
-        file.get(index).is_ok_and(|rec| {
-            rec.userid
-                .as_bytes()
-                .eq_ignore_ascii_case(new.userid.as_bytes())
-        })
+        file.get(index)
+            .is_ok_and(|rec| rec.userid.as_bytes().eq_ignore_ascii_case(&wanted))
     }) {
         return Err(RegisterError::Taken);
     }
@@ -188,7 +182,7 @@ fn append_locked(path: &Path, new: &NewUser<'_>, nick: &[u8]) -> Result<usize, R
     }
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
     let mut record = UserRec {
-        userid: StrField::new(new.userid.as_bytes()),
+        userid: StrField::new(&wanted),
         salt,
         firstlogin: now,
         lastlogin: now,
@@ -206,17 +200,24 @@ fn append_locked(path: &Path, new: &NewUser<'_>, nick: &[u8]) -> Result<usize, R
         .map_err(|error| RegisterError::Io(error.to_string()))?;
     file.save()
         .map_err(|error| RegisterError::Io(error.to_string()))?;
-    // `sethomepath()`：`home/<首字母大写>/<userid>`，原版 `mkdir(0775)`。
-    // 建不出来不算注册失败（记录已经写进去了），但要报上去让人知道。
-    let first = char::from(new.userid.as_bytes()[0]).to_ascii_uppercase();
-    let home = path
-        .parent()
-        .unwrap_or(Path::new("."))
-        .join("home")
-        .join(first.to_string())
-        .join(new.userid);
+    // `sethomepath()`：`home/<首字节大写>/<userid>`，原版 `mkdir(0775)`。
+    // 桶目录与代号目录都用 **GBK 字节**做文件名（`home_file()` 同一口径），
+    // 否则中文代号的路径会在 `from_utf8_lossy` 里变成 `��`。
+    let home = home_dir(path.parent().unwrap_or(Path::new(".")), &wanted);
     std::fs::create_dir_all(&home).map_err(|error| RegisterError::Io(error.to_string()))?;
     Ok(index)
+}
+
+/// `home/<桶>/<代号>`，桶是首字节的 ASCII 大写（非 ASCII 字节原样，`toupper()` 不动）。
+fn home_dir(root: &Path, userid_gbk: &[u8]) -> std::path::PathBuf {
+    use std::os::unix::ffi::OsStringExt;
+    let bucket = userid_gbk
+        .first()
+        .map(|byte| std::ffi::OsString::from_vec(vec![byte.to_ascii_uppercase()]))
+        .unwrap_or_else(|| std::ffi::OsString::from("_"));
+    root.join("home")
+        .join(bucket)
+        .join(std::ffi::OsString::from_vec(userid_gbk.to_vec()))
 }
 
 #[cfg(test)]
@@ -251,15 +252,74 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// `valid_userid` 的边界。
+    /// `valid_userid` 的边界（`goodgbid`：字母 + GBK 汉字，2..=13 字节）。
     #[test]
     fn valid_userid_bounds() {
         assert!(valid_userid("abc"));
-        assert!(valid_userid("a12345678901"));
-        assert!(!valid_userid("ab"));
+        assert!(valid_userid("ab"), "2 字节是最短");
+        assert!(!valid_userid("中文"), "中文代号暂不支持，请填昵称");
+        assert!(!valid_userid("星野酱"));
+        assert!(!valid_userid("a")); // 1 字节
+        assert!(!valid_userid("abcdefghijklmn")); // 14 字节
+        assert!(valid_userid("a12345678901"), "字母开头、其余字母数字");
         assert!(!valid_userid("1abc"));
-        assert!(!valid_userid("a123456789012"));
         assert!(!valid_userid("a_b"));
-        assert!(!valid_userid("中文"));
+        assert!(!valid_userid("a b"));
+    }
+
+    /// 中文**昵称**：`.PASSWDS` 的 `username` 落 GBK 字节，家目录按 ASCII 代号建。
+    #[test]
+    fn chinese_nick_is_stored_as_gbk() {
+        let dir = std::env::temp_dir().join(format!("ryst-cnick-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("etc")).unwrap();
+        std::fs::write(dir.join("etc/badname0"), "").unwrap();
+        std::fs::write(dir.join("etc/badname"), "").unwrap();
+        std::fs::write(dir.join(".PASSWDS"), "").unwrap();
+
+        let new = NewUser {
+            userid: "Picknine",
+            password: "secret",
+            nick: "星野酱",
+        };
+        assert_eq!(append_user(&dir, &new).expect("该能注册"), 0);
+
+        let file = PasswdFile::open(dir.join(".PASSWDS")).unwrap();
+        let rec = file.get(0).unwrap();
+        assert_eq!(rec.userid.as_bytes(), b"Picknine");
+        assert_eq!(
+            rec.username.as_bytes(),
+            encoding_rs::GBK.encode("星野酱").0.into_owned(),
+            "昵称按 GBK 落盘"
+        );
+        assert!(
+            dir.join("home/P/Picknine").is_dir(),
+            "家目录 home/P/Picknine"
+        );
+
+        // 同名再注册要报 `Taken`。
+        assert!(matches!(append_user(&dir, &new), Err(RegisterError::Taken)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 中文代号被明确拒绝（不是「静默乱码」），提示语指向昵称。
+    #[test]
+    fn chinese_userid_is_refused() {
+        let dir = std::env::temp_dir().join(format!("ryst-cid-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("etc")).unwrap();
+        std::fs::write(dir.join("etc/badname0"), "").unwrap();
+        std::fs::write(dir.join("etc/badname"), "").unwrap();
+        std::fs::write(dir.join(".PASSWDS"), "").unwrap();
+        let new = NewUser {
+            userid: "星野酱",
+            password: "secret",
+            nick: "星野",
+        };
+        assert!(matches!(
+            append_user(&dir, &new),
+            Err(RegisterError::BadUserid)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

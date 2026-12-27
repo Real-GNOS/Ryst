@@ -1584,7 +1584,10 @@ where
             return Ok(None);
         };
         conn.write_str("\r\n").await?;
-        let userid = String::from_utf8_lossy(&trim(&line)).into_owned();
+        // 代号输入也要 UTF-8/GBK 双收：老终端把「星野酱」按 GBK 发过来时，
+        // `from_utf8_lossy` 会打成 `星野酱`→`��`，然后一律判「代号不合法」——
+        // 这是用户实测报的「名称被判 no」的同一个根因（昵称那一侧早已改 `decode_text`）。
+        let userid = ryst_board::decode_text(&trim(&line));
         if !crate::register::valid_userid(&userid) {
             conn.draw(std::slice::from_ref(&text.reg_bad_userid))
                 .await?;

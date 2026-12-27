@@ -75,17 +75,34 @@ case 'D': case 'd':
 
 ## 三、与上游的偏差（有意）
 
-1. **不支持 GBK 中文代号**。`valid_userid()` 只允许 ASCII 字母开头、3–12 位字母数字
-   （原版是 ≥2 且允许 GBK 双字节）。原因：`sethomepath()` 取 `userid[0]` 的字节做目录名，
-   GBK 首字节落进 `home/<0xC4>` 这种字节目录；`.DIR` 的作者字段也按字节比较。
-   要支持得先定一份"中文代号 → home 目录名"的规范，属于单独的契约变更。
+1. **不支持 GBK 中文代号**。`ryst_records::id::valid_userid()` 只允许 ASCII 字母开头、
+   其余字母或数字、**2–13 字节**（原版 `goodgbid()` 是 ≥2 且允许 GBK 双字节）。
+   原因不是「一处校验」：`ryst-board`/`ryst-mail`/`ryst-admin::vote` 的公开 API 全部以
+   UTF-8 `&str` 承载代号，`.DIR` 的 `发信人`、`mail/<首字节>/<userid>/` 路径、`Ballot.userid`
+   都得逐处改成 GBK 字节，是一次跨 crate 重构 → 归到 M4 的 `ryst-migrate`。
+   **中文请填昵称**：`username` 是 40 字节 GBK 字段，输入 UTF-8 或 GBK 都收
+   （`ryst_board::decode_text` 先试 UTF-8、再回退 GBK），落盘 `nick_bytes()` 转 GBK。
+
+### 代号与昵称的编码（真 telnet 实测）
+
+| 输入 | 结果 |
+|---|---|
+| 代号 `Picknine` + 昵称 `星野酱`（UTF-8 终端） | 通过；`.PASSWDS` 里 `userid=b"Picknine"`、`username=D0 C7 D2 B0 BD B4`（GBK「星野酱」）、`home/P/Picknine/` |
+| 同上但终端按 GBK 发昵称 | 通过（`decode_text` 回退 GBK），落盘字节相同 |
+| 代号 `星野酱` | 明确判「代号不合法」，提示「中文请写在昵称里」（不再出现「能注册、登录不上」的坏账号） |
+
+以前那条「昵称被判不合法」的根因：`String::from_utf8_lossy` 把 GBK 昵称打成 `��`，
+再 `GBK.encode` 时 `had_errors` 为真 → `BadNick`。现在代号与昵称两侧都走
+`decode_text`（UTF-8 优先、GBK 回退），`ryst-records::id` 只做 ASCII 判定。
 2. **没做 `show_cake()`**（原版注册页那个反机器人动画）与 `sucessreg`/`register.old` 标记文件。
 3. **没有"刚死亡待清理"复用**：Ryst 还没有删号功能，`user_registered()` 的 <0 分支无意义。
 4. `etc/register` 缺失时静默跳过（原版 `ansimore` 同样容忍缺失）。
 
 ## 四、验收
 
-- 单测：`register::tests::is_bad_id_matches_whole_and_substring`、`valid_userid_bounds`。
+- 单测：`register::tests::is_bad_id_matches_whole_and_substring`、`valid_userid_bounds`、
+  `chinese_nick_is_stored_as_gbk`、`chinese_userid_is_refused`；`ryst_records::id`
+  的 4 条（字母数字、首字节必须字母、长度边界、中文被拒）。
 - 集成：`tests/session.rs`
   - `register_new_user_writes_passwds_and_can_log_in`：断言 `userlevel == 0o1`、
     `flags[0] == 0x11`、`userdefine == 0xFFDF_FFFF`、`home/A/alice` 存在。

@@ -11,6 +11,7 @@ compile_error!("YTHT 的磁盘记录是小端布局，Ryst 不支持大端目标
 pub mod article;
 pub mod board;
 pub mod crypt;
+pub mod id;
 pub mod lock;
 pub mod overrides;
 pub mod passwd;

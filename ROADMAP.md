@@ -164,8 +164,10 @@ M2 刻意顺延（写进未做项，不是遗漏）：编辑器区块选择/剪�
         `.PASSWDS.lock` 独占锁内重读→查重（大小写不敏感）→`resize` 重建→`set`→`save`；
         新记录**只有** `PERM_BASIC`（`register.c`）、`flags[0]=PAGER_FLAG|BRDSORT_FLAG2`、
         `userdefine=~DEF_NOLOGINSEND`、MD5+salt、建 `home/<大写首字母>/<userid>`；
-        `is_bad_id`（`etc/badname0` 整名 + `etc/badname` 子串，大小写不敏感）——
-        `docs/records/register.md`
+        `is_bad_id`（`etc/badname0` 整名 + `etc/badname` 子串，大小写不敏感）；
+        代号与昵称输入都 UTF-8/GBK 双收（`decode_text`），昵称落盘转 GBK 40 字节字段；
+        **中文代号暂不支持**（board/mail/vote 的 ID 载体仍是 UTF-8，归 M4 `ryst-migrate`），
+        中文请填昵称——`docs/records/register.md`
   - [x] **审核注册**（`maintain.c` 的 `scanreg`）：站务菜单 `4` 逐条弹新号，`Y` 给
         `PERM_DEFAULT`（原来只加 `PERM_LOGINOK` 是错的，`PERM_POST` 不在里面，转了正也发不了帖）、
         `d` 清 `PERM_DEFAULT`；新号不发帖是设计而不是 bug（`s_checkid` 其实是「调查 ID 发文」，不是审核）

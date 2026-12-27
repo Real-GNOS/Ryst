@@ -101,15 +101,14 @@ const BOARDS: [Board; 3] = [
 pub fn create_site(options: &Options) -> Result<Created, ServerError> {
     let bbshome = options.bbshome.clone();
     // 代号进 `.PASSWDS` 的 14 字节定长字段，超了会被静默截断，先挡住。
-    if options.sysop_id.is_empty()
-        || options.sysop_id.len() > 13
-        || !options.sysop_id.bytes().all(|b| b.is_ascii_alphanumeric())
-    {
+    // 代号进 `.PASSWDS` 的 14 字节定长字段：ASCII 字母开头、字母或数字、2-13 字节。
+    if !ryst_records::id::valid_userid(&options.sysop_id) {
         return Err(site_error(format!(
-            "站务代号 {:?} 不合法：只能用英文字母或数字，1-13 字节",
+            "站务代号 {:?} 不合法：英文字母开头，其余字母或数字，2-13 字节（中文请填昵称）",
             options.sysop_id
         )));
     }
+    let sysop_bytes = options.sysop_id.as_bytes().to_vec();
     if options.sysop_password.is_empty() {
         return Err(site_error("站务口令不能为空"));
     }
@@ -142,7 +141,7 @@ pub fn create_site(options: &Options) -> Result<Created, ServerError> {
     .map_err(|error| site_error(format!(".PASSWDS：{error}")))?;
     let salt = i32::try_from(now & 0x7fff_ffff).unwrap_or(1234);
     let mut sysop = UserRec {
-        userid: StrField::new(options.sysop_id.as_bytes()),
+        userid: StrField::new(&sysop_bytes),
         salt,
         firstlogin: now,
         lastlogin: now,
@@ -174,15 +173,19 @@ pub fn create_site(options: &Options) -> Result<Created, ServerError> {
         .save()
         .map_err(|error| site_error(format!(".PASSWDS：{error}")))?;
 
-    // 站务的 home：`home/<大写首字母>/<userid>`，`~/notes`、`~/logout`、`~/friends` 都落这儿。
-    let bucket = options
-        .sysop_id
-        .chars()
-        .next()
-        .map(|c| c.to_ascii_uppercase().to_string())
-        .unwrap_or_else(|| "_".to_owned());
-    std::fs::create_dir_all(bbshome.join("home").join(&bucket).join(&options.sysop_id))
-        .map_err(|error| site_error(format!("建 home：{error}")))?;
+    // 站务的 home：`home/<首字节大写>/<userid>`，`~/notes`、`~/logout`、`~/friends` 都落这儿。
+    // 与 `override::home_file()` 同一口径：桶名是首字节的 ASCII 大写，目录名是代号本身。
+    {
+        use std::os::unix::ffi::OsStringExt;
+        let bucket = std::ffi::OsString::from_vec(vec![
+            sysop_bytes
+                .first()
+                .map_or(b'_', |byte| byte.to_ascii_uppercase()),
+        ]);
+        let dir = std::ffi::OsString::from_vec(sysop_bytes.clone());
+        std::fs::create_dir_all(bbshome.join("home").join(bucket).join(dir))
+            .map_err(|error| site_error(format!("建 home：{error}")))?;
+    }
 
     // ---- `.BOARDS` + 每个版面的空 `.DIR` ----
     let mut table = BoardTable::from_bytes(
@@ -276,7 +279,7 @@ pub fn create_site(options: &Options) -> Result<Created, ServerError> {
     write_gbk(
         &bbshome.join("etc/register"),
         &format!(
-            "\n  {name} 注册须知\n\n  1. 本站为测试站，请勿发布违法内容。\n  2. 代号只能用英文字母和数字。\n  3. 注册后需站务审核通过才能发帖。\n\n  按任意键继续。\n"
+            "\n  {name} 注册须知\n\n  1. 本站为测试站，请勿发布违法内容。\n  2. 代号用英文字母开头，其余字母或数字（2-13 字节）。\n  3. 中文请写在昵称里（最多 39 字节，约 19 个汉字）。\n  4. 注册后需站务审核通过才能发帖。\n\n  按任意键继续。\n"
         ),
     )?;
     // 禁用代号表：原版两张（整名、子串），空文件就是不禁。
