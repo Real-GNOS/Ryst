@@ -12,8 +12,8 @@ name = "ryst"
 path = "src/main.rs"
 
 [dependencies]
-ryst-i18n = { path = "../ryst-i18n" }
-ryst-records = { path = "../ryst-records" }
-ryst-server = { path = "../ryst-server" }
+ryst-i18n = { version = "0.1.0", path = "../ryst-i18n" }
+ryst-records = { version = "0.1.0", path = "../ryst-records" }
+ryst-server = { version = "0.1.0", path = "../ryst-server" }
 tokio.workspace = true
 clap.workspace = true

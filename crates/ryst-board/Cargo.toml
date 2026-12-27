@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-ryst-records = { path = "../ryst-records" }
+ryst-records = { version = "0.1.0", path = "../ryst-records" }
 thiserror.workspace = true
 encoding_rs.workspace = true
 fs2.workspace = true

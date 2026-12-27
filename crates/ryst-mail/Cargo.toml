@@ -8,5 +8,5 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-ryst-records = { path = "../ryst-records" }
-ryst-board = { path = "../ryst-board" }
+ryst-records = { version = "0.1.0", path = "../ryst-records" }
+ryst-board = { version = "0.1.0", path = "../ryst-board" }
