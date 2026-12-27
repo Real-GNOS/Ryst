@@ -144,6 +144,11 @@ M2 刻意顺延（写进未做项，不是遗漏）：编辑器区块选择/剪�
 
 ### M3 — 站务与对外接入（P5 + P6，约 6,000 行）
 
+> **2026-12-27 已发布 crates.io 0.1.0**：`ryst-records`/`ryst-admin`/`ryst-tui`/`ryst-board`/
+> `ryst-i18n`/`ryst-chat`/`ryst-edit`/`ryst-msg`/`ryst-mail`/`ryst-telnet`/`ryst-server`/`ryst-cli`。
+> 验证方式：`cargo install ryst-cli` 干净装上并跑通 `ryst --help`。
+> 以后发新版要按依赖序逐个 `cargo publish`（crates.io 对新 crate 限速约 10 分钟一个）。
+
 - [ ] `ryst-admin`：版主/站务权限、投票、封禁（`killer.c`）、站内信公告、`station.c` 站务菜单
   - [x] **TUI 颜色**：`ryst-tui::sgr` 照抄 `boards.c` 的 SGR（表头蓝底亮白、编号青、作者黄、
         未读/删除红、快捷键绿），渲染分两层（纯文本 + 按 cell 列叠 SGR），`fit_cells` 见 `ESC`
