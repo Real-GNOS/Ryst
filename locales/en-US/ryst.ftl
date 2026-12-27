@@ -257,7 +257,26 @@ admin-menu-title = Admin menu
 admin-menu-body = (1) Change a user's permissions (deny / restore)
     (2) Kick someone off the site
     (3) Broadcast to everyone
-admin-menu-hint = 1/2/3 to choose, q to go back
+    (4) Approve pending registrations
+    (5) Delete a user account
+    (6) Set the system password (etc/.syspasswd)
+admin-menu-hint = 1/2/3/4/5/6 to choose, q to go back
+deluser-title = Delete a user account
+deluser-prompt = User id to delete: 
+deluser-confirm = Really delete user "{ $user }"? (Yes, or No) [N]
+deluser-missing = That user id does not exist.
+deluser-protected = Refused: the SYSOP account cannot be deleted.
+deluser-done = Deleted "{ $user }": the slot is now empty, the home directory is kept.
+deluser-cancelled = Delete cancelled.
+syspw-title = Set the system password (etc/.syspasswd)
+syspw-sysop-only = Only a site admin (PERM_SYSOP) can change the system password.
+syspw-current = Current system password: 
+syspw-wrong = Wrong system password.
+syspw-legacy = etc/.syspasswd is the old DES format, which Ryst does not support; reset it with ryst init.
+syspw-new = New system password (1-19 bytes): 
+syspw-again = Repeat the new system password: 
+syspw-mismatch = The two entries do not match; nothing changed.
+syspw-done = System password updated (etc/.syspasswd, mode 0600).
 admin-user-prompt = User id to change: 
 admin-user-missing = There is no user named { $user }. Press any key.
 admin-level-title = Basic permissions of "{ $user }"

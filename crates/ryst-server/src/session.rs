@@ -232,6 +232,38 @@ pub struct SessionText {
     pub admin_menu_body: String,
     /// 站务菜单提示行。
     pub admin_menu_hint: String,
+    /// 删账号：标题。
+    pub deluser_title: String,
+    /// 删账号：问代号。
+    pub deluser_prompt: String,
+    /// 删账号：确认（`{user}`）。
+    pub deluser_confirm: String,
+    /// 删账号：没这个人。
+    pub deluser_missing: String,
+    /// 删账号：站长不能删。
+    pub deluser_protected: String,
+    /// 删账号：删完了（`{user}`）。
+    pub deluser_done: String,
+    /// 删账号：取消。
+    pub deluser_cancelled: String,
+    /// 站务密码：标题。
+    pub syspw_title: String,
+    /// 站务密码：只有 SYSOP 能改。
+    pub syspw_sysop_only: String,
+    /// 站务密码：问当前密码。
+    pub syspw_current: String,
+    /// 站务密码：当前密码错。
+    pub syspw_wrong: String,
+    /// 站务密码：老 DES 文件。
+    pub syspw_legacy: String,
+    /// 站务密码：问新密码。
+    pub syspw_new: String,
+    /// 站务密码：再问一遍。
+    pub syspw_again: String,
+    /// 站务密码：两次不一致。
+    pub syspw_mismatch: String,
+    /// 站务密码：改完了。
+    pub syspw_done: String,
     /// 问要改谁。
     pub admin_user_prompt: String,
     /// 查无此人。
@@ -723,6 +755,22 @@ impl SessionText {
             admin_menu_title: i18n.text("admin-menu-title", None),
             admin_menu_body: i18n.text("admin-menu-body", None),
             admin_menu_hint: i18n.text("admin-menu-hint", None),
+            deluser_title: i18n.text("deluser-title", None),
+            deluser_prompt: i18n.text("deluser-prompt", None),
+            deluser_confirm: i18n.text("deluser-confirm", Some(&placeholder("user"))),
+            deluser_missing: i18n.text("deluser-missing", None),
+            deluser_protected: i18n.text("deluser-protected", None),
+            deluser_done: i18n.text("deluser-done", Some(&placeholder("user"))),
+            deluser_cancelled: i18n.text("deluser-cancelled", None),
+            syspw_title: i18n.text("syspw-title", None),
+            syspw_sysop_only: i18n.text("syspw-sysop-only", None),
+            syspw_current: i18n.text("syspw-current", None),
+            syspw_wrong: i18n.text("syspw-wrong", None),
+            syspw_legacy: i18n.text("syspw-legacy", None),
+            syspw_new: i18n.text("syspw-new", None),
+            syspw_again: i18n.text("syspw-again", None),
+            syspw_mismatch: i18n.text("syspw-mismatch", None),
+            syspw_done: i18n.text("syspw-done", None),
             admin_user_prompt: i18n.text("admin-user-prompt", None),
             admin_user_missing: i18n.text("admin-user-missing", Some(&placeholder("user"))),
             admin_level_title: i18n.text("admin-level-title", Some(&placeholder("user"))),
@@ -5467,9 +5515,159 @@ where
             b"4" => {
                 scan_registrations(conn, site, text).await?;
             }
+            b"5" => {
+                delete_user_prompt(conn, site, text, user, talks).await?;
+            }
+            b"6" => {
+                set_systempasswd_prompt(conn, site, text, user).await?;
+            }
             _ => {}
         }
     }
+}
+
+/// 删账号（`delete.c:219 d_user()`）。
+///
+/// 原版的这一段是死代码：它调用一个全仓都没有定义的 `kickoutuserec()`，
+/// `mcuZero()` 又只是清游戏币。Ryst 按 `.PASSWDS` 的槽位语义真删——
+/// 整条记录清零、长度不变、家目录保留，详见 [`crate::passwd_admin`]。
+async fn delete_user_prompt<S>(
+    conn: &mut Conn<S>,
+    site: &Site,
+    text: &SessionText,
+    user: &SessionUser,
+    talks: &std::sync::Arc<tokio::sync::Mutex<ryst_chat::talk::Talks>>,
+) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let mut screen = vec![
+        text.deluser_title.clone(),
+        String::new(),
+        text.deluser_prompt.clone(),
+    ];
+    conn.draw(&screen).await?;
+    let Some(line) = conn.read_line(true).await? else {
+        return Ok(());
+    };
+    let userid = String::from_utf8_lossy(&trim(&line)).into_owned();
+    if userid.is_empty() {
+        return Ok(());
+    }
+    let confirm = text.fill(&text.deluser_confirm, &[("user", &userid)]);
+    screen.clear();
+    screen.push(text.deluser_title.clone());
+    screen.push(String::new());
+    screen.push(confirm);
+    conn.draw(&screen).await?;
+    let Some(answer) = conn.read_line(true).await? else {
+        return Ok(());
+    };
+    let answer = trim(&answer);
+    if !matches!(answer.first(), Some(b'y' | b'Y')) {
+        conn.draw(std::slice::from_ref(&text.deluser_cancelled))
+            .await?;
+        let _ = conn.read_byte().await?;
+        return Ok(());
+    }
+    let message = match crate::passwd_admin::delete_user(site.root(), &userid) {
+        Ok(_) => {
+            // 人还在站上也得下线：原版想 `kickoutuserec()` 就是干这个（虽然它没定义）。
+            talks.lock().await.kick(&userid);
+            text.fill(&text.deluser_done, &[("user", &userid)])
+        }
+        Err(crate::passwd_admin::DeleteError::NotFound) => text.deluser_missing.clone(),
+        Err(crate::passwd_admin::DeleteError::Protected) => text.deluser_protected.clone(),
+        Err(crate::passwd_admin::DeleteError::Io(error)) => {
+            text.fill(&text.site_error, &[("error", &error)])
+        }
+    };
+    conn.draw(&[message]).await?;
+    let _ = conn.read_byte().await?;
+    let _ = user;
+    Ok(())
+}
+
+/// 设置站务密码（`maintain.c:92 setsystempasswd()`）。
+///
+/// 门槛照原版的意思：只有站长能改（原版写死 `strcmp(userid, "SYSOP")`，这里换成 `PERM_SYSOP`）。
+/// 已有密码要先验旧的；`etc/.syspasswd` 是老 DES 串时明确报错，不静默覆盖。
+async fn set_systempasswd_prompt<S>(
+    conn: &mut Conn<S>,
+    site: &Site,
+    text: &SessionText,
+    user: &SessionUser,
+) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    // 原版是硬编码 `strcmp(currentuser->userid, "SYSOP")`——可 Ryst 建站时站务叫什么都行，
+    // 死磕这个字面量会让「改站务密码」永远没人能做。这里按权限位判（`PERM_SYSOP`）。
+    if !ryst_admin::Perms::new(user.userlevel).sysop() {
+        conn.draw(std::slice::from_ref(&text.syspw_sysop_only))
+            .await?;
+        let _ = conn.read_byte().await?;
+        return Ok(());
+    }
+    let mut screen = vec![text.syspw_title.clone(), String::new()];
+    // 有密码就先验；没有（或空文件）原版直接放行，这里同一口径。
+    match crate::syspasswd::check(site.root(), b"") {
+        crate::syspasswd::SysCheck::Missing => {}
+        crate::syspasswd::SysCheck::LegacyDes => {
+            conn.draw(std::slice::from_ref(&text.syspw_legacy)).await?;
+            let _ = conn.read_byte().await?;
+            return Ok(());
+        }
+        _ => {
+            screen.push(text.syspw_current.clone());
+            conn.draw(&screen).await?;
+            let Some(current) = conn.read_line(false).await? else {
+                return Ok(());
+            };
+            match crate::syspasswd::check(site.root(), &current) {
+                crate::syspasswd::SysCheck::Ok | crate::syspasswd::SysCheck::Missing => {}
+                crate::syspasswd::SysCheck::Wrong => {
+                    conn.draw(std::slice::from_ref(&text.syspw_wrong)).await?;
+                    let _ = conn.read_byte().await?;
+                    return Ok(());
+                }
+                crate::syspasswd::SysCheck::LegacyDes => {
+                    conn.draw(std::slice::from_ref(&text.syspw_legacy)).await?;
+                    let _ = conn.read_byte().await?;
+                    return Ok(());
+                }
+            }
+        }
+    }
+    screen.clear();
+    screen.push(text.syspw_title.clone());
+    screen.push(String::new());
+    screen.push(text.syspw_new.clone());
+    conn.draw(&screen).await?;
+    let Some(first) = conn.read_line(false).await? else {
+        return Ok(());
+    };
+    screen.clear();
+    screen.push(text.syspw_title.clone());
+    screen.push(String::new());
+    screen.push(text.syspw_again.clone());
+    conn.draw(&screen).await?;
+    let Some(second) = conn.read_line(false).await? else {
+        return Ok(());
+    };
+    if first != second || first.is_empty() {
+        conn.draw(std::slice::from_ref(&text.syspw_mismatch))
+            .await?;
+        let _ = conn.read_byte().await?;
+        return Ok(());
+    }
+    let message = match crate::syspasswd::set(site.root(), &first) {
+        Ok(()) => text.syspw_done.clone(),
+        Err(error) => text.fill(&text.site_error, &[("error", &error.to_string())]),
+    };
+    conn.draw(&[message]).await?;
+    let _ = conn.read_byte().await?;
+    Ok(())
 }
 
 /// 审核注册（`maintain.c` 的 `scanreg`）。

@@ -255,8 +255,26 @@ admin-menu-title = 站務選單
 admin-menu-body = (1) 更改使用者權限（封禁／解封）
     (2) 踢出站外
     (3) 全站廣播
- (4) 審核註冊（新號轉正）
-admin-menu-hint = 1/2/3/4 選擇  q 返回
+    (4) 審核註冊（新號轉正）
+    (5) 刪除使用者帳號
+    (6) 設定站務密碼（etc/.syspasswd）
+admin-menu-hint = 1/2/3/4/5/6 選擇  q 返回
+deluser-title = 刪除使用者帳號
+deluser-prompt = 請輸入欲刪除的使用者代號: 
+deluser-confirm = 真的要刪除使用者「{ $user }」嗎？(Yes, or No) [N]
+deluser-missing = 錯誤的使用者代號。
+deluser-protected = 無法刪除：站長帳號不能刪。
+deluser-done = 已刪除使用者「{ $user }」，該槽位已清零，家目錄保留。
+deluser-cancelled = 取消刪除使用者。
+syspw-title = 設定站務密碼（etc/.syspasswd）
+syspw-sysop-only = 只有站長（PERM_SYSOP 權限）能改站務密碼。
+syspw-current = 請輸入現在的系統密碼: 
+syspw-wrong = 錯誤的系統密碼。
+syspw-legacy = etc/.syspasswd 是老格式（DES 密文），Ryst 不認；請用 ryst init 重設。
+syspw-new = 請輸入新的系統密碼（1-19 位元組）: 
+syspw-again = 確認新的系統密碼: 
+syspw-mismatch = 兩次輸入不一致，站務密碼未改動。
+syspw-done = 站務密碼已更新（etc/.syspasswd，0600）。
 admin-user-prompt = 輸入欲更改的使用者帳號: 
 admin-user-missing = 沒有 { $user } 這個使用者。按任意鍵返回
 admin-level-title = 設定使用者「{ $user }」的基本權限

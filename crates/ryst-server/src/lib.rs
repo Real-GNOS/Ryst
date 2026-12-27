@@ -28,9 +28,11 @@ pub mod chatd;
 pub mod goodbye;
 pub mod init;
 pub mod issue;
+pub mod passwd_admin;
 pub mod register;
 pub mod session;
 pub mod stats;
+pub mod syspasswd;
 pub mod welcome;
 
 pub use session::{SessionText, SessionUser, SiteInfo, run_session};

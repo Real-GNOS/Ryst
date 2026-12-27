@@ -243,7 +243,12 @@ M2 刻意顺延（写进未做项，不是遗漏）：编辑器区块选择/剪�
       逐行读 stdin 以便 pty 驱动、文案 22 条三语）。顺带修掉两个真 bug：
       banner 用 `from_utf8_lossy` 解 GBK 导致登录屏整片 `��`；
       `Site::boards()` 不过滤 `.BOARDS` 空槽导致列表多出无名版面——`docs/records/init.md`
-- [ ] 站务密码（`check_systempasswd`）、删账号（`d_user`）、开版/改版/删版
+- [x] **站务密码（`check_systempasswd`/`setsystempasswd`）+ 删账号（`d_user`）**：
+      `etc/.syspasswd` 用 `$ryst$<salt>$<md5>`（原版是 DES，Ryst 不移植；读到老格式明确报错不覆盖）；
+      删账号按 `.PASSWDS` 槽位语义整条清零、长度不变、家目录保留、踢下线；
+      上游这两个函数其实都是坏的（`kickoutuserec()` 全仓无定义、`mcuZero()` 只清游戏币），
+      本轮把死代码的真相写进 `docs/records/account-admin.md`；站务菜单 `5`/`6`
+- [ ] 开版/改版/删版（`maintain.c` 的 `m_newbrd`/`m_editbrd`）
 - [ ] 站内游戏 `killer.c`（**不是封禁**，是"杀人游戏"；`station.c` 是 `bbschatd`，已由 `ryst servchat` 覆盖）
 - [ ] `ryst-ssh`：`russh` 接入，与 telnet 共用会话层
 - [ ] `ryst-http`：`axum` 只读 Web（版面列表、文章阅读）

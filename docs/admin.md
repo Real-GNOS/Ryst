@@ -18,6 +18,9 @@
 | `1` | 更改使用者权限（封禁／解封） | `DenyLevel` → `x_denylevel()` |
 | `2` | 踢出站外 | `KickUser` → `kick_user()` |
 | `3` | 全站广播 | `Announceall` → `wall()` |
+| `4` | 审核注册（新号转正） | `maintain.c` `scanreg` |
+| `5` | 删除使用者帐号 | `delete.c:219 d_user()`（上游是死代码，见 `docs/records/account-admin.md`） |
+| `6` | 设置站务密码（`etc/.syspasswd`） | `maintain.c:92 setsystempasswd()` |
 | `q` | 返回版面列表 | — |
 
 原版的菜单项和键位来自 `etc/menu.ini` 一类的菜单文件（`sysconf` 解析），不同站点不一样；
