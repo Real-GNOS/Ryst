@@ -16,6 +16,7 @@ pub mod overrides;
 pub mod passwd;
 pub mod sizebyte;
 pub mod userdata;
+pub mod vote;
 
 pub use article::{
     ArticleHeader, FH_1984, FH_ANNOUNCE, FH_ATTACHED, FH_DANGEROUS, FH_DEL, FH_DIGEST, FH_HIDE,
