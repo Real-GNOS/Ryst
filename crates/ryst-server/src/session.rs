@@ -1247,17 +1247,37 @@ where
     // 给客户端 300ms 把 NAWS/TTYPE 送过来；拿不到就按 80×24。
     let _ = tokio::time::timeout(Duration::from_millis(300), conn.pump()).await;
 
-    // banner + 等一键
+    // 登录屏，自顶向下拼：
+    //
+    // 1. `etc/issue`——原版 `login_query()` 第一件事
+    //    （`ansimore2("etc/issue", NA, 0, 20)`），站务编辑的登录公告，占屏顶 20 行；
+    // 2. banner（`/etc/ryst/banner`，缺了就 i18n 兜底文案）；
+    // 3. 末行固定是「怎么登录」那句提示，然后**直接**问代号：不再有"按任意键"那一关。
+    //    原来那一关会把用户打的第一个字符当按键吃掉（`guest` 变 `uest`，用户只看到
+    //    「没有这个用户，或者口令不对」），这是实测抓到的真 bug。
     let cols = conn.cols;
-    let mut lines = banner
+    let rows = conn.rows.max(2);
+    let mut lines = crate::issue::screen_lines(
+        site.root(),
+        cols,
+        // 末行留给提示，所以顶多 `rows - 2` 行（24 行终端下就是原版的 20 行）。
+        crate::issue::ISSUE_LINES.min(rows - 2),
+    )
+    .unwrap_or_default();
+    let banner_lines = banner
         .lines(cols)
         .unwrap_or_else(|| wrap_cells(&text.banner_fallback, cols));
-    // 底部写一句"怎么登录"，然后**直接**问代号：不再有"按任意键"那一关。
-    // 原来那一关会把用户打的第一个字符当按键吃掉（`guest` 变 `uest`，
-    // 用户只看到「没有这个用户，或者口令不对」），这是实测抓到的真 bug。
-    if lines.len() < conn.rows {
-        lines.push(text.banner_anykey.clone());
+    // 提示必须落在最后一行（原版 `move(t_lines - 1, 0)` 在那儿问帐号），
+    // 所以 banner 只能填到倒数第二行为止。
+    let last = rows - 1;
+    for line in banner_lines {
+        if lines.len() >= last {
+            break;
+        }
+        lines.push(line);
     }
+    lines.resize(last, String::new());
+    lines.push(text.banner_anykey.clone());
     conn.draw(&lines).await?;
 
     let Some(user) = login(&mut conn, &site, &text, true, &from).await? else {

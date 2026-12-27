@@ -263,6 +263,15 @@ pub fn create_site(options: &Options) -> Result<Created, ServerError> {
         &format!("\n  欢迎光临 {name}（新进站画面）。\n\n"),
     )?;
 
+    // 进站画面（登录前）：原版 `ansimore2("etc/issue", NA, 0, 20)`，占屏顶 20 行。
+    // 站务以后直接改这个文件就能换登录公告，不用重启。
+    write_gbk(
+        &bbshome.join("etc/issue"),
+        &format!(
+            "\n  {name} 站务公告\n\n  本站为 {name} 的测试站，请遵守站规。\n\n  试用请输入 guest，注册请输入 new。\n"
+        ),
+    )?;
+
     // 注册须知：`new` 之后先看这个，再问代号。
     write_gbk(
         &bbshome.join("etc/register"),
@@ -297,10 +306,7 @@ pub fn create_site(options: &Options) -> Result<Created, ServerError> {
                 std::fs::create_dir_all(parent)
                     .map_err(|error| site_error(format!("建 {}：{error}", parent.display())))?;
             }
-            write_gbk(
-                banner,
-                &format!("\n  {name}\n\n  欢迎光临，请输入代号。\n\n"),
-            )?;
+            write_gbk(banner, &format!("\n  {name}\n\n  欢迎光临。\n\n"))?;
             banner_written = Some(banner.clone());
         }
     }

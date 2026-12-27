@@ -27,6 +27,7 @@ use tokio::net::TcpListener;
 pub mod chatd;
 pub mod goodbye;
 pub mod init;
+pub mod issue;
 pub mod register;
 pub mod session;
 pub mod welcome;
@@ -239,10 +240,7 @@ impl Banner {
         // 按 UTF-8 试、不行再按 GBK 解——绝不能拿 `from_utf8_lossy` 硬解，那会把整屏
         // 中文变成 `��`（真 telnet 实测踩到过）。这里不用 `decode_text`：那个会顺手
         // trim 掉行尾与文末换行，banner 的段落空行排版要靠原样的换行。
-        let text = match std::str::from_utf8(&bytes) {
-            Ok(text) => text.to_owned(),
-            Err(_) => encoding_rs::GBK.decode(&bytes).0.into_owned(),
-        };
+        let text = decode_site_text(&bytes);
         self.cache = Some((mtime, text));
         self.cache.as_ref().map(|(_, text)| text.as_str())
     }
@@ -378,6 +376,20 @@ pub fn screen_lines(screen: &Screen) -> Vec<String> {
 
 /// 供 `ryst-cli` 复用的“banner 缺失时的兜底文案”键名。
 pub const BANNER_FALLBACK_KEY: &str = "ryst-banner-fallback";
+
+/// 站点文本文件解码：UTF-8 优先，失败按 GBK。
+///
+/// 老站搬过来的 `banner`、`etc/issue`、`etc/Welcome` 都是 GBK，新写的可以是 UTF-8。
+/// **不要用 `String::from_utf8_lossy`**：那会把整屏中文变成 `��`（真 telnet 实测踩到过）。
+/// 也**不要用 `ryst_board::decode_text`**：它顺手 trim 掉行尾与文末换行，而画面文件的
+/// 段落空行排版靠原样的换行。
+#[must_use]
+pub fn decode_site_text(bytes: &[u8]) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => text.to_owned(),
+        Err(_) => encoding_rs::GBK.decode(bytes).0.into_owned(),
+    }
+}
 
 /// 判断一个 cell 是否为空（测试里用来确认 banner 真的画出去了）。
 #[must_use]

@@ -3013,3 +3013,35 @@ async fn quit_screen_rotates_sections_by_login_count() {
     // numlogins 已经是 2：2 % 2 + 1 = 1。
     second.expect("第一屏").await;
 }
+
+/// 进站画面 `etc/issue`（`main.c` 的 `login_query()`）要出现在登录屏顶，
+/// 位置在 banner 之上、登录提示之前。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn etc_issue_shows_on_the_login_screen() {
+    let dir = tempdir("issue");
+    let bbshome = fixture(&dir, 0x0e0e_0001, false);
+    std::fs::create_dir_all(bbshome.join("etc")).unwrap();
+    // GBK，跟老站一致。
+    std::fs::write(
+        bbshome.join("etc/issue"),
+        encoding_rs::GBK
+            .encode("【本站公告】周六凌晨停机维护\n")
+            .0
+            .as_ref(),
+    )
+    .unwrap();
+    let (addr, listener) = start(&dir, bbshome).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut client = Client::connect(addr).await;
+    client.expect("【本站公告】周六凌晨停机维护").await;
+    // 提示仍在最后一行，登录照常。
+    client.expect("输入代号登录").await;
+    client.login("test", "secret").await;
+    client.expect("版面列表").await;
+}

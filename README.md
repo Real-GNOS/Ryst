@@ -44,7 +44,7 @@ ryst init -i                           # 同上，但是全屏向导：一步一
 ryst serve                             # 启动服务端（telnet，默认 0.0.0.0:23）
 ```
 
-`ryst init` 会建 `.PASSWDS`（站务 + 游客）、`.BOARDS`（`Test`/`SYSOP`/`vote`）、
+`ryst init` 会建 `.PASSWDS`（站务 + 游客）、`.BOARDS`（`Test`/`SYSOP`/`vote`）、`etc/issue`（登录公告）、
 每个版面的空 `.DIR`、`etc/{Welcome,Welcome2,register,logout}`、根 `Welcome2`、
 站务的 `home/<X>/<userid>`，以及 `/etc/ryst/banner`（已存在就不动）。
 拿它打出来的站务口令登录，`A` 是站务菜单。要覆盖已有站必须显式 `--force`；

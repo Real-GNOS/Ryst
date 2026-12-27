@@ -428,3 +428,21 @@ if byte == b'\r' { self.pending_cr = true; }
 - 打完后等一个键（`read_byte`），然后才写 `stay`/`lastlogout`。
 
 站上没有任何离站画面文件时，才退回一行 `<goodbye>再见，{user}。</goodbye>`。
+
+## 15. 登录屏（`etc/issue` + banner）
+
+登录屏自顶向下三段，属于锁定版式：
+
+| 行 | 内容 |
+| --- | --- |
+| `0 .. N-1` | `<bbshome>/etc/issue`，最多 20 行（`main.c` 的 `ansimore2(..., 0, 20)`），且不超过 `rows - 2` |
+| 接着 | banner（`/etc/ryst/banner`；缺文件用 i18n 兜底文案），最多填到倒数第二行 |
+| `rows - 1` | 登录提示（「输入代号登录，直接回车＝游客，输入 new 注册」），**必须在最后一行** |
+
+规则：
+
+- `etc/issue` 的源行先按 `cols` 折成**屏行**再截到 20 行，不能靠终端折行（会顶掉提示）；
+- 提示行固定在 `rows - 1`：`Conn::draw` 把光标停在「最后一个有内容的行」末尾，
+  提示不在末行，输入就会接在 banner 后面；
+- `etc/issue` 缺失/为空时整屏退回 banner，与没有这个功能时完全一致；
+- 站点文本文件走 `decode_site_text`（UTF-8 优先、GBK 回退、不 trim 换行）。

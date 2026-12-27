@@ -206,6 +206,10 @@ M2 刻意顺延（写进未做项，不是遗漏）：编辑器区块选择/剪�
       `lastlogin`/`numlogins`，否则 IP 那道门槛永远拿不到地址；
       `multivote()` 的 `strollvote`（按 `time()%totalitems` 打乱选项位置防机器人）**故意不实现**，
       它会让同一箱每次进屏顺序不同、破坏逐字节锁定的版式
+- [x] **进站画面 `etc/issue`**（`main.c` 的 `login_query()` + `ansimore2(..., 0, 20)`）：
+      登录前放 `<bbshome>/etc/issue` 的前 20 行（先按 cell 宽度把源行折成屏行再截，
+      原版靠终端折行会顶掉提示），接着 banner，末行固定登录提示；每次连接现读，
+      改完不重启；GBK/UTF-8 都能解——`docs/records/issue.md`、`docs/tui-style.md` §15
 - [x] **离站画面**（`Q_Goodbye()` + `goodbye.c`）：`~/notes`（`DEF_OUTNOTE` 0o100000）→
       `~/logout`（`DEF_LOGOUT` 0o400000）→ 全站 `etc/logout`，均按 `@logout@`/`@login@`
       分段、段号 `numlogins % 段数 + 1`；`$tag` 17 个变量按 cell 宽度左对齐补空格；
