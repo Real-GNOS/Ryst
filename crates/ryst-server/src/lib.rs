@@ -331,7 +331,7 @@ pub async fn serve_on(listener: TcpListener, config: Config) -> Result<(), Serve
         domain: config.domain.clone(),
     };
     // 过期投票箱自动开票（原版 `main.c` 定时器里的 `b_closepolls()`）。
-    tokio::spawn(session::poll_closed_votes(site.clone()));
+    tokio::spawn(session::poll_closed_votes(site.clone(), info.clone()));
 
     loop {
         let (stream, peer) = listener.accept().await?;

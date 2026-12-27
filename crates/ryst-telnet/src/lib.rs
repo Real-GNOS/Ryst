@@ -9,6 +9,7 @@
 //! | 选项 | 码 | 处理 |
 //! |---|---:|---|
 //! | `ECHO` | 1 | 服务端 `WILL`（由输入回显交给客户端） |
+//! | `BINARY` | 0 | 双向 `WILL`/`DO`（否则客户端按 7 位截断，中文输入丢字节） |
 //! | `SGA` | 3 | 服务端 `WILL`（关闭小包合并） |
 //! | `TTYPE` | 24 | 服务端 `DO`，收到 `IS` 后记下终端类型 |
 //! | `NAWS` | 31 | 服务端 `DO`，收到窗口大小后覆盖 80×24 |
@@ -30,6 +31,8 @@ pub const SB: u8 = 250;
 /// `SE`（子协商结束）。
 pub const SE: u8 = 240;
 
+/// `BINARY`（RFC 856）：不做 7 位截断，中文的 UTF-8 字节才不会被客户端 `ISTRIP` 折掉。
+pub const OPT_BINARY: u8 = 0;
 /// `ECHO` 选项。
 pub const OPT_ECHO: u8 = 1;
 /// `SGA`（Suppress Go Ahead）选项。
@@ -121,11 +124,15 @@ impl TelnetCodec {
         &self.term
     }
 
-    /// 会话建立时要先发给客户端的协商字节（`WILL ECHO`/`WILL SGA`/`DO TTYPE`/`DO NAWS`）。
+    /// 会话建立时要先发给客户端的协商字节。
+    ///
+    /// `WILL BINARY` + `DO BINARY` 放在最前：客户端一旦进了 8 位模式，
+    /// 中文的 UTF-8 里那些 `0x9D`/`0x91` 才不会被当成 `Ctrl-]`/`Ctrl-Q` 吃掉。
     #[must_use]
     pub fn greeting(&self) -> Vec<u8> {
         vec![
-            IAC, WILL, OPT_ECHO, IAC, WILL, OPT_SGA, IAC, DO, OPT_TTYPE, IAC, DO, OPT_NAWS,
+            IAC, WILL, OPT_BINARY, IAC, DO, OPT_BINARY, IAC, WILL, OPT_ECHO, IAC, WILL, OPT_SGA,
+            IAC, DO, OPT_TTYPE, IAC, DO, OPT_NAWS,
         ]
     }
 

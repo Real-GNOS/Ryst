@@ -111,11 +111,30 @@ pub struct VoteBal {
     pub opendate: i64,
 }
 
+/// `VOTE_FLAG_OPENED`：公开投票（结束后公布 ID/IP/时间）。
+pub const VOTE_FLAG_OPENED: i16 = 0x1;
+/// `VOTE_FLAG_LIMITED`：只有 `<board>.validlist` 里的人能投。
+pub const VOTE_FLAG_LIMITED: i16 = 0x2;
+/// `VOTE_FLAG_LIMITIP`：从穿梭站连来的不能投（`invalid_voteIP()`）。
+pub const VOTE_FLAG_LIMITIP: i16 = 0x4;
+
 impl VoteBal {
     /// 是否还在收票（`VOTE_FLAG_OPENED`）。
     #[must_use]
     pub const fn is_open(&self) -> bool {
-        self.flag & 1 != 0
+        self.flag & VOTE_FLAG_OPENED != 0
+    }
+
+    /// 是否限白名单（`VOTE_FLAG_LIMITED`）。
+    #[must_use]
+    pub const fn is_limited(&self) -> bool {
+        self.flag & VOTE_FLAG_LIMITED != 0
+    }
+
+    /// 是否禁止穿梭站投票（`VOTE_FLAG_LIMITIP`）。
+    #[must_use]
+    pub const fn is_limit_ip(&self) -> bool {
+        self.flag & VOTE_FLAG_LIMITIP != 0
     }
 
     /// 第 `index`（0 基）个选项的原始字节。
@@ -275,6 +294,23 @@ impl VoteLog {
     }
 }
 
+/// `<bbshome>/<board>.validlist`：限白名单投票的名单（`vote.c` 的 `valid_voter()`）。
+///
+/// 原版逐行 `fgets` + 去掉行尾 `\n` + `strcmp`，**大小写敏感**，空行不匹配任何人。
+#[must_use]
+pub fn valid_list(root: impl AsRef<Path>, board: &str) -> Vec<Vec<u8>> {
+    let path = root.as_ref().join(format!("{board}.validlist"));
+    let Ok(bytes) = fs::read(&path) else {
+        return Vec::new();
+    };
+    bytes
+        .split(|byte| *byte == b'\n')
+        .map(|line| line.strip_suffix(b"\r").unwrap_or(line))
+        .filter(|line| !line.is_empty())
+        .map(<[u8]>::to_vec)
+        .collect()
+}
+
 /// 扫 `vote/` 下所有有投票目录的版面名（`b_closepolls()` 要遍历全站）。
 #[must_use]
 pub fn boards_with_votes(root: impl AsRef<Path>) -> Vec<String> {
@@ -393,6 +429,24 @@ impl VoteDir {
         })
     }
 
+    /// 往 `control` 末尾追加一个投票箱（原版 `append_record()`）。
+    pub fn append_box(&self, bal: &VoteBal) -> Result<(), RecordError> {
+        let path = self.path.join("control");
+        let mut bytes = fs::read(&path).unwrap_or_default();
+        // 先截掉上次写坏的半条，别把它续在中间。
+        bytes.truncate(bytes.len() - bytes.len() % VOTEBAL_LEN);
+        bytes.extend_from_slice(&bal.to_bytes());
+        fs::write(&path, &bytes).map_err(|source| RecordError::Io {
+            path: path.display().to_string(),
+            source,
+        })
+    }
+
+    /// 写 `desc.<opendate>`（选项说明/建箱时编辑的正文）。
+    pub fn write_desc(&self, opendate: i64, bytes: &[u8]) -> Result<(), RecordError> {
+        self.write_named(&format!("desc.{opendate}"), bytes)
+    }
+
     /// 从 `control` 里删掉一个投票箱，并删掉它的 `flag.N`/`desc.N`/`newlog.N`。
     ///
     /// 原版是 `delete_record()` 按第几条删、再 `deltree()` 这三个文件；这里按
@@ -426,6 +480,25 @@ impl VoteDir {
     #[must_use]
     pub fn results(&self) -> Option<Vec<u8>> {
         fs::read(self.path.join("results")).ok()
+    }
+
+    /// 打开，目录不存在就建（首次开箱用；`control` 还是空的）。
+    #[must_use]
+    pub fn create(root: &Path, board: &str) -> Option<Self> {
+        fs::create_dir_all(root.join("vote").join(board)).ok()?;
+        Self::open(root, board)
+    }
+
+    /// `log`：公开投票的参与情况（按投票人）。
+    #[must_use]
+    pub fn log(&self) -> Option<Vec<u8>> {
+        fs::read(self.path.join("log")).ok()
+    }
+
+    /// `slog`：同上，按 IP 排序。
+    #[must_use]
+    pub fn slog(&self) -> Option<Vec<u8>> {
+        fs::read(self.path.join("slog")).ok()
     }
 
     /// 写 `results`（开票结果，`mk_result()` 的产物）。

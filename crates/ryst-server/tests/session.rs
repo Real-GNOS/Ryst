@@ -2573,7 +2573,9 @@ async fn vote_tally_writes_results_and_removes_box() {
     me.send("\r").await;
     me.expect("已开票，这个版还剩 0 个投票箱").await;
     me.send(" ").await;
-    me.expect("目前并没有任何投票举行").await;
+    // 版主（`test` 已被提成 sysop）留在列表里，看到的是"还没有投票箱"+`a` 入口；
+    // 非版主才会被打回那句"目前并没有任何投票举行"。
+    me.expect("（本版还没有投票箱）").await;
 
     let vote_dir = bbshome.join("vote/Test");
     let results = std::fs::read(vote_dir.join("results")).expect("开票必须写出 results");
@@ -2733,4 +2735,215 @@ async fn vote_tally_denied_for_plain_user() {
         1336,
         "被拒之后 control 里那个箱必须还在"
     );
+}
+
+/// 给 fixture 追加一个版面（`.BOARDS` 没有 push，只能重建表再整体写回）。
+fn add_board(bbshome: &Path, name: &[u8], title_gbk: &[u8]) -> PathBuf {
+    let path = bbshome.join(".BOARDS");
+    let old = BoardTable::open(&path).unwrap();
+    let headers: Vec<BoardHeader> = old.iter().collect();
+    let mut table = BoardTable::from_bytes(
+        path.display().to_string(),
+        vec![0u8; (headers.len() + 1) * ryst_records::board::BOARDHEADER_LEN],
+    )
+    .unwrap();
+    for (index, header) in headers.iter().enumerate() {
+        table.set(index, header).unwrap();
+    }
+    let mut board = BoardHeader::default();
+    board.filename[..name.len()].copy_from_slice(name);
+    board.title[..title_gbk.len()].copy_from_slice(title_gbk);
+    table.set(headers.len(), &board).unwrap();
+    table.save().unwrap();
+
+    let dir = bbshome
+        .join("boards")
+        .join(std::str::from_utf8(name).unwrap());
+    std::fs::create_dir_all(&dir).unwrap();
+    BoardDir::from_bytes(dir.join(".DIR").display().to_string(), Vec::new())
+        .unwrap()
+        .save()
+        .unwrap();
+    dir
+}
+
+/// 建箱（`a`）走完整表单：是非类三项固定，落盘一条 1336 字节记录 + `desc.<opendate>`。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn vote_maintain_opens_a_ballot() {
+    use ryst_records::vote::{VOTE_FLAG_LIMITIP, VOTE_FLAG_OPENED, VOTEBAL_LEN};
+
+    let dir = tempdir("vote-maintain");
+    let bbshome = fixture(&dir, 0x7171_3131, false);
+    backdate(&bbshome, b"test", 30);
+    make_sysop(&bbshome, b"test");
+    let (addr, listener) = start(&dir, bbshome.clone()).await;
+    tokio::spawn(async move {
+        let _ = serve_on(listener, config_of(&dir)).await;
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut me = Client::connect(addr).await;
+    me.expect("测试站").await;
+    me.login("test", "secret").await;
+    me.expect("版面列表").await;
+    me.send("1\r").await;
+    me.expect("测试版").await;
+    me.send("v\r").await;
+    me.expect("（本版还没有投票箱）").await;
+    me.send("a").await;
+    me.expect("(1)是非").await;
+    me.send("1\r").await;
+    me.expect("此次投票结果是否公开").await;
+    me.send("\r").await;
+    me.expect("此次投票是否限制穿梭 IP").await;
+    me.send("n\r").await;
+    me.expect("此次投票是否限制投票人").await;
+    me.send("n\r").await;
+    me.expect("投票的描述").await;
+    me.send("晚饭投票\r").await;
+    me.send("\r").await;
+    me.expect("持续几天").await;
+    me.send("5\r").await;
+    me.expect("投票箱的标题").await;
+    me.send("晚饭吃什么\r").await;
+    me.expect("投票箱开好了").await;
+
+    let control = std::fs::read(bbshome.join("vote/Test/control")).unwrap();
+    assert_eq!(control.len(), VOTEBAL_LEN, "control 里必须正好一条记录");
+    let bal = ryst_records::vote::VoteBal::from_bytes(&control).unwrap();
+    assert_eq!(ryst_board::decode_gbk(bal.title.as_bytes()), "晚饭吃什么");
+    assert_eq!(bal.maxdays, 5);
+    assert_eq!(bal.totalitems, 3, "是非投票固定三项");
+    assert_eq!(bal.maxtkt, 1);
+    assert_eq!(bal.flag, VOTE_FLAG_OPENED, "只选了「公开」，另两个开关是 n");
+    assert_eq!(bal.flag & VOTE_FLAG_LIMITIP, 0);
+}
+
+/// 开票后要发公告：`vote` 版三篇（结果 / 参与情况 / 按 IP）。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn vote_tally_posts_announcements() {
+    let dir = tempdir("vote-announce");
+    let bbshome = fixture(&dir, 0x7272_4141, false);
+    let vote_dir = add_board(&bbshome, b"vote", &[0xcd, 0xb6, 0xc6, 0xb1, 0xb0, 0xe6]);
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let opendate = now - 600;
+    seed_ballot(
+        &bbshome,
+        opendate,
+        ryst_records::vote::VoteKind::YesNo,
+        1,
+        &["赞成", "不赞成", "没意见"],
+    );
+    backdate(&bbshome, b"test", 30);
+    make_sysop(&bbshome, b"test");
+
+    let (addr, listener) = start(&dir, bbshome.clone()).await;
+    tokio::spawn(async move {
+        let _ = serve_on(listener, config_of(&dir)).await;
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut me = Client::connect(addr).await;
+    me.expect("测试站").await;
+    me.login("test", "secret").await;
+    me.expect("版面列表").await;
+    me.send("1\r").await;
+    me.expect("测试版").await;
+    me.send("v\r").await;
+    me.expect("投票箱列表").await;
+    me.send("1\r").await;
+    me.expect("将公布投票ID").await;
+    me.send(" ").await;
+    me.send(" ").await;
+    me.send("A\r").await;
+    me.expect("已经帮您投入票箱中").await;
+    me.send(" ").await;
+    me.expect("投票箱列表").await;
+    me.send("o").await;
+    me.expect("要操作第几个投票箱").await;
+    me.send("1\r").await;
+    me.expect("确定现在结束并开票").await;
+    me.send("\r").await;
+    me.expect("已开票").await;
+    me.send(" ").await;
+
+    let titles = |board: &Path| {
+        let file = BoardDir::open(board.join(".DIR")).unwrap();
+        (0..file.len())
+            .filter_map(|index| file.get(index).ok())
+            .map(|article| ryst_board::title_of(&article))
+            .collect::<Vec<_>>()
+    };
+    let posted = titles(&vote_dir);
+    assert_eq!(posted.len(), 3, "vote 版要发三篇：{posted:?}");
+    assert_eq!(posted[0], "[公告] Test 版的投票结果");
+    assert_eq!(posted[1], "[公告] Test 版的投票参与情况");
+    assert_eq!(posted[2], "[公告] Test 版的投票参与情况(by IP)");
+
+    // 本版也来一份（结果 + 参与情况）。
+    let own = titles(&bbshome.join("boards/Test"));
+    assert!(
+        own.iter().any(|title| title == "[投票结果] 周末去哪"),
+        "本版要发结果帖：{own:?}"
+    );
+    // 参与情况里的 IP 列靠登录时写的 `lasthost`。
+    let log = std::fs::read(bbshome.join("vote/Test/log")).unwrap();
+    assert!(
+        ryst_board::decode_gbk(&log).contains("127.0.0.1"),
+        "参与情况要带 IP"
+    );
+}
+
+/// `VOTE_FLAG_LIMITED`/`VOTE_FLAG_LIMITIP`：白名单里的人能投，穿梭站的人投不了。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn vote_limited_and_limitip_gate_voters() {
+    use ryst_records::vote::{VOTE_FLAG_LIMITED, VOTE_FLAG_LIMITIP, VOTE_FLAG_OPENED};
+
+    let dir = tempdir("vote-gates");
+    let bbshome = fixture(&dir, 0x7373_5151, false);
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let opendate = now - 600;
+    seed_ballot(
+        &bbshome,
+        opendate,
+        ryst_records::vote::VoteKind::YesNo,
+        1,
+        &["赞成", "不赞成", "没意见"],
+    );
+    backdate(&bbshome, b"test", 30);
+    // 白名单里只有别人 → `test` 投不了。
+    std::fs::write(bbshome.join("Test.validlist"), b"someone\n").unwrap();
+
+    let control = bbshome.join("vote/Test/control");
+    let mut bal =
+        ryst_records::vote::VoteBal::from_bytes(&std::fs::read(&control).unwrap()).unwrap();
+    bal.flag = VOTE_FLAG_OPENED | VOTE_FLAG_LIMITED | VOTE_FLAG_LIMITIP;
+    std::fs::write(&control, bal.to_bytes()).unwrap();
+
+    let (addr, listener) = start(&dir, bbshome.clone()).await;
+    tokio::spawn(async move {
+        let _ = serve_on(listener, config_of(&dir)).await;
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut me = Client::connect(addr).await;
+    me.expect("测试站").await;
+    me.login("test", "secret").await;
+    me.expect("版面列表").await;
+    me.send("1\r").await;
+    me.expect("测试版").await;
+    me.send("v\r").await;
+    me.expect("投票箱列表").await;
+    me.send("1\r").await;
+    // `LIMITIP` 先判：fixture 的 `etc/untrust` 没写，这一步放行；接着是白名单。
+    me.expect("没有选举权").await;
+
+    // 把自己加进白名单 → 只剩穿梭站那道门槛，此时 `etc/untrust` 里有 127.0.0.1 就该被拦。
+    std::fs::write(bbshome.join("Test.validlist"), b"test\n").unwrap();
+    std::fs::create_dir_all(bbshome.join("etc")).unwrap();
+    std::fs::write(bbshome.join("etc/untrust"), b"127.0.0.1\n").unwrap();
+    me.send(" ").await;
+    me.expect("投票箱列表").await;
+    me.send("1\r").await;
+    me.expect("从穿梭站连来").await;
 }

@@ -264,6 +264,10 @@ pub struct SessionText {
     pub vote_too_young: String,
     /// 投票：公开投票的 ID/IP/时间提醒。
     pub vote_public_hint: String,
+    /// 投票：从穿梭站连来不能投。
+    pub vote_from_shuttle: String,
+    /// 投票：不在白名单里，没有选举权。
+    pub vote_no_electorate: String,
     /// 投票类型中文名（1..=5，同 `vote_type[]`）。
     pub vote_kinds: [String; 5],
     /// `投票将结束于: {date}  {tickets}{modify}`。
@@ -300,6 +304,42 @@ pub struct SessionText {
     pub vote_saved: String,
     /// 写盘失败。
     pub vote_failed: String,
+    /// 投票箱列表为空那一行。
+    pub vote_list_empty: String,
+    /// 建箱：类型选择行。
+    pub vote_main_kind: String,
+    /// 建箱：取消。
+    pub vote_main_cancel: String,
+    /// 建箱：结果是否公开。
+    pub vote_main_open: String,
+    /// 建箱：是否限制穿梭 IP。
+    pub vote_main_limitip: String,
+    /// 建箱：是否限制投票人（白名单）。
+    pub vote_main_limited: String,
+    /// 建箱：描述正文的提示。
+    pub vote_main_desc: String,
+    /// 建箱：持续天数。
+    pub vote_main_days: String,
+    /// 建箱：999 天的吐槽。
+    pub vote_main_days_bad: String,
+    /// 建箱：标题。
+    pub vote_main_subject: String,
+    /// 建箱：选项录入说明。
+    pub vote_main_items: String,
+    /// 建箱：选项行前缀。
+    pub vote_main_item: String,
+    /// 建箱：至少两项。
+    pub vote_main_need_two: String,
+    /// 建箱：多选最多几票。
+    pub vote_main_maxtkt: String,
+    /// 建箱：数值上限。
+    pub vote_main_maxval: String,
+    /// 建箱：开好了。
+    pub vote_main_ok: String,
+    /// 建箱：是非投票的三个固定选项。
+    pub vote_main_yn0: String,
+    pub vote_main_yn1: String,
+    pub vote_main_yn2: String,
     /// 投票箱列表的帮助（`h`）。
     pub vote_help: String,
     /// 不是版主/站长就不能开票关箱。
@@ -676,6 +716,8 @@ impl SessionText {
             vote_need_login: i18n.text("vote-need-login", None),
             vote_too_young: i18n.text("vote-too-young", None),
             vote_public_hint: i18n.text("vote-public-hint", None),
+            vote_from_shuttle: i18n.text("vote-from-shuttle", None),
+            vote_no_electorate: i18n.text("vote-no-electorate", None),
             vote_kinds: [
                 i18n.text("vote-kind-yn", None),
                 i18n.text("vote-kind-single", None),
@@ -710,6 +752,25 @@ impl SessionText {
             vote_done: i18n.text("vote-done", None),
             vote_saved: i18n.text("vote-saved", Some(&placeholder("title"))),
             vote_failed: i18n.text("vote-failed", None),
+            vote_list_empty: i18n.text("vote-list-empty", None),
+            vote_main_kind: i18n.text("vote-main-kind", None),
+            vote_main_cancel: i18n.text("vote-main-cancel", None),
+            vote_main_open: i18n.text("vote-main-open", None),
+            vote_main_limitip: i18n.text("vote-main-limitip", None),
+            vote_main_limited: i18n.text("vote-main-limited", None),
+            vote_main_desc: i18n.text("vote-main-desc", None),
+            vote_main_days: i18n.text("vote-main-days", None),
+            vote_main_days_bad: i18n.text("vote-main-days-bad", None),
+            vote_main_subject: i18n.text("vote-main-subject", None),
+            vote_main_items: i18n.text("vote-main-items", None),
+            vote_main_item: i18n.text("vote-main-item", Some(&placeholder("letter"))),
+            vote_main_need_two: i18n.text("vote-main-need-two", None),
+            vote_main_maxtkt: i18n.text("vote-main-maxtkt", None),
+            vote_main_maxval: i18n.text("vote-main-maxval", None),
+            vote_main_ok: i18n.text("vote-main-ok", None),
+            vote_main_yn0: i18n.text("vote-main-yn0", None),
+            vote_main_yn1: i18n.text("vote-main-yn1", None),
+            vote_main_yn2: i18n.text("vote-main-yn2", None),
             vote_help: i18n.text("vote-help", None),
             vote_not_bm: i18n.text("vote-not-bm", None),
             vote_results_none: i18n.text("vote-results-none", None),
@@ -855,6 +916,7 @@ fn placeholder(name: &'static str) -> fluent_bundle::FluentArgs<'static> {
         "page" => "{page}",
         "pages" => "{pages}",
         "max" => "{max}",
+        "letter" => "{letter}",
         _ => "{value}",
     };
     args(&[(name, literal)])
@@ -1062,6 +1124,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
                     )));
                 }
                 b'q' | b'Q' | b'e' | b'E' | b'h' | b'H' | b'R' | b'o' | b'O' | b'd' | b'D'
+                | b'a' | b'A'
                     if line.is_empty() =>
                 {
                     return Ok(Some(VoteKey::Key(byte)));
@@ -1197,7 +1260,7 @@ where
     }
     conn.draw(&lines).await?;
 
-    let Some(user) = login(&mut conn, &site, &text, true).await? else {
+    let Some(user) = login(&mut conn, &site, &text, true, &from).await? else {
         return Ok(());
     };
     let display = if user.guest {
@@ -1244,6 +1307,7 @@ async fn login<S>(
     site: &Site,
     text: &SessionText,
     keep_screen: bool,
+    from: &str,
 ) -> io::Result<Option<SessionUser>>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -1306,6 +1370,23 @@ where
         conn.write_str("\r\n").await?;
         match check_password(&record.passwd, record.salt, &password) {
             PasswordCheck::Ok => {
+                // 登录成功就把这次的位置记进 `.PASSWDS`：`lasthost`/`ip`/`lastlogin`/
+                // `numlogins`。原版 `login.c` 也写这四个字段；不写的话投票的
+                // `VOTEFLAG_LIMITIP` 永远拿不到 IP、参与情况的 IP 列永远是空的。
+                if let Ok(mut file) = PasswdFile::open(site.root().join(".PASSWDS")) {
+                    if let Some(index) = find_user(&file, record.userid.as_bytes()) {
+                        if let Ok(mut latest) = file.get(index) {
+                            let peer = text_to_ip(from);
+                            latest.lasthost = peer;
+                            latest.ip = peer;
+                            latest.lastlogin = time::OffsetDateTime::now_utc().unix_timestamp();
+                            latest.numlogins = latest.numlogins.saturating_add(1);
+                            if file.set(index, &latest).is_ok() {
+                                let _ = file.save();
+                            }
+                        }
+                    }
+                }
                 return Ok(Some(SessionUser {
                     userid: String::from_utf8_lossy(record.userid.as_bytes()).into_owned(),
                     nick: ryst_board::decode_gbk(record.username.as_bytes()),
@@ -1709,7 +1790,7 @@ where
         }
         // `v`：投票箱列表（原版 `b_vote()`／`voteexp()`／`printvote()`）。
         if entry.eq_ignore_ascii_case("v") {
-            vote_list(conn, site, text, user, board.name()).await?;
+            vote_list(conn, site, text, user, info, board.name()).await?;
             continue;
         }
         if entry.eq_ignore_ascii_case("p") {
@@ -4053,20 +4134,28 @@ async fn vote_list<S>(
     site: &Site,
     text: &SessionText,
     user: &SessionUser,
+    info: &SiteInfo,
     board: &str,
 ) -> io::Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let Some(dir) = ryst_records::vote::VoteDir::open(site.root(), board) else {
+    // 目录还不存在时：版主可以现建（第一次开箱），其他人只能看一句"没有投票"。
+    let Some(dir) = ryst_records::vote::VoteDir::open(site.root(), board).or_else(|| {
+        can_maintain_vote(site, user, board)
+            .then(|| ryst_records::vote::VoteDir::create(site.root(), board))
+            .flatten()
+    }) else {
         conn.draw(std::slice::from_ref(&text.vote_none)).await?;
         let _ = conn.read_byte().await?;
         return Ok(());
     };
+    // 空列表也留在循环里：版主要能按 `a` 开第一个箱（原版 `vote_key` 空屏同样可 `a`）。
     loop {
         // 每轮重读：开票/关箱会改 `control`，票数也会变。
         let boxes = dir.boxes().unwrap_or_default();
-        if boxes.is_empty() {
+        if boxes.is_empty() && !can_maintain_vote(site, user, board) {
+            // 非版主看到的就是原版那句"没有投票举行"（空屏也没别的事可做）。
             conn.draw(std::slice::from_ref(&text.vote_none)).await?;
             let _ = conn.read_byte().await?;
             return Ok(());
@@ -4074,6 +4163,9 @@ where
         let rows = conn.rows.saturating_sub(4).max(1);
         let pages = boxes.len().div_ceil(rows).max(1);
         let mut lines = vec![text.vote_title.clone(), ytht::paint_vote_header()];
+        if boxes.is_empty() {
+            lines.push(text.vote_list_empty.clone());
+        }
         for (offset, bal) in boxes.iter().enumerate().take(rows) {
             let index = offset + 1;
             let kind = ryst_records::vote::VoteKind::from_byte(bal.kind)
@@ -4110,6 +4202,9 @@ where
             VoteKey::Key(b'R') => {
                 vote_results_view(conn, site, text, board).await?;
             }
+            VoteKey::Key(b'a' | b'A') => {
+                vote_maintain_flow(conn, site, text, user, board).await?;
+            }
             VoteKey::Key(b'o' | b'O') => {
                 if !can_maintain_vote(site, user, board) {
                     conn.draw_wrapped(std::slice::from_ref(&text.vote_not_bm))
@@ -4128,7 +4223,7 @@ where
                 if !confirm(conn, text, &question).await? {
                     continue;
                 }
-                match tally_box(&dir, bal) {
+                match tally_box(&dir, bal, site, info) {
                     Ok(()) => {
                         conn.draw_wrapped(&[text.fill(
                             &text.vote_tally_done,
@@ -4197,6 +4292,57 @@ where
             VoteKey::Key(_) => {}
         }
     }
+}
+
+/// `vote/<board>` 的目录名就是版面名（`.validlist` 按它拼）。
+fn board_name(path: &std::path::Path) -> &str {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("")
+}
+
+/// `invalid_voteIP()`：来源 IP 出现在 `etc/untrust`、`etc/untrust.bbsfulllist`、
+/// `etc/bbsnetA.ini`、`etc/bbsnet.ini` 任一个里就算"从穿梭站连来"。
+///
+/// 原版是 `memmem` 子串匹配，但要求命中处前后都不是数字（`isdigit`）——
+/// 否则 `10.0.0.1` 会命中 `110.0.0.10`。这里照抄。
+fn invalid_vote_ip(root: &std::path::Path, ip: &str) -> bool {
+    if ip.is_empty() {
+        return false;
+    }
+    const FILES: [&str; 4] = [
+        "etc/untrust",
+        "etc/untrust.bbsfulllist",
+        "etc/bbsnetA.ini",
+        "etc/bbsnet.ini",
+    ];
+    let needle = ip.as_bytes();
+    FILES.iter().any(|name| {
+        let Ok(bytes) = std::fs::read(root.join(name)) else {
+            return false;
+        };
+        let mut start = 0;
+        while let Some(found) = find_bytes(&bytes[start..], needle) {
+            let at = start + found;
+            let before_ok = at == 0 || !bytes[at - 1].is_ascii_digit();
+            let after = at + needle.len();
+            let after_ok = after >= bytes.len() || !bytes[after].is_ascii_digit();
+            if before_ok && after_ok {
+                return true;
+            }
+            start = at + 1;
+        }
+        false
+    })
+}
+
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return None;
+    }
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
 }
 
 /// 版主（或站长）才能开票/关箱（原版 `IScurrBM` / `PERM_OVOTE`）。
@@ -4274,6 +4420,8 @@ where
 fn tally_box(
     dir: &ryst_records::vote::VoteDir,
     bal: &ryst_records::vote::VoteBal,
+    site: &Site,
+    info: &SiteInfo,
 ) -> Result<(), String> {
     let ballots = dir.flags(bal.opendate).map_err(|e| e.to_string())?;
     let desc = dir.desc_or_empty(bal.opendate);
@@ -4287,6 +4435,9 @@ fn tally_box(
             .map_err(|e| e.to_string())?;
     }
     dir.remove_box(bal.opendate).map_err(|e| e.to_string())?;
+    // 发公告帖放在删箱之后：原版也是先写 results 再 postfile 再 dele_vote，
+    // 但我们不删 results，帖子正文直接读文件更省事。
+    auto_post_results(site, info, board_name(dir.path()), bal);
     Ok(())
 }
 
@@ -4296,6 +4447,20 @@ fn tally_box(
 /// 所以固定中文、不走 Fluent：它不是界面文案，是磁盘格式的一部分
 /// （见 `docs/records/vote.md` 的"写入规则"）。
 const RESULT_KINDS: [&str; 5] = ["是非", "单选", "复选", "数字", "问答"];
+
+/// 转 GBK 并截到 `width` 字节以内，**不切断双字节字**。
+fn gbk_fixed(text: &str, width: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    for ch in text.chars() {
+        let mut buf = [0u8; 4];
+        let piece = gbk_lossy(ch.encode_utf8(&mut buf));
+        if out.len() + piece.len() > width {
+            break;
+        }
+        out.extend_from_slice(&piece);
+    }
+    out
+}
 
 /// 按 GBK 字节宽度右侧补空格（C 的 `%-40s`，宽度按字节不是按字）。
 fn pad_gbk(text: &str, width: usize) -> Vec<u8> {
@@ -4517,7 +4682,7 @@ fn rstyb(text: &str) -> Vec<u8> {
 ///
 /// 这里每 60 秒扫一次（原版用共享内存里的 `pollvote` 做 300 秒节流 + 按最近
 /// 关箱时间调度；单进程用不上那套）。
-pub(crate) async fn poll_closed_votes(site: Site) {
+pub(crate) async fn poll_closed_votes(site: Site, info: SiteInfo) {
     loop {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -4529,7 +4694,7 @@ pub(crate) async fn poll_closed_votes(site: Site) {
             for bal in dir.boxes().unwrap_or_default() {
                 let close = bal.opendate + i64::from(bal.maxdays) * 86_400;
                 if now > close {
-                    match tally_box(&dir, &bal) {
+                    match tally_box(&dir, &bal, &site, &info) {
                         Ok(()) => eprintln!(
                             "投票箱到期开票：{board}/{}（开启于 {}）",
                             ryst_board::decode_gbk(bal.title.as_bytes()),
@@ -4588,6 +4753,30 @@ where
             .await?;
         let _ = conn.read_byte().await?;
         return Ok(());
+    }
+    // `VOTE_FLAG_LIMITIP`：穿梭站连来的不能投（`invalid_voteIP(realfromhost)`）。
+    if bal.is_limit_ip() {
+        let host = record
+            .as_ref()
+            .map_or(String::new(), |rec| ip_to_text(rec.lasthost));
+        if invalid_vote_ip(site.root(), &host) {
+            conn.draw(std::slice::from_ref(&text.vote_from_shuttle))
+                .await?;
+            let _ = conn.read_byte().await?;
+            return Ok(());
+        }
+    }
+    // `VOTE_FLAG_LIMITED`：只认 `<board>.validlist` 里的名单（`valid_voter()`，大小写敏感）。
+    if bal.is_limited() {
+        let listed = ryst_records::vote::valid_list(site.root(), board_name(dir.path()))
+            .iter()
+            .any(|line| line == user.userid.as_bytes());
+        if !listed {
+            conn.draw(std::slice::from_ref(&text.vote_no_electorate))
+                .await?;
+            let _ = conn.read_byte().await?;
+            return Ok(());
+        }
     }
     if bal.is_open() {
         conn.draw(std::slice::from_ref(&text.vote_public_hint))
@@ -4909,6 +5098,12 @@ fn ctime24(timestamp: i64) -> String {
 }
 
 /// 网络序 IPv4（存在 `unsigned long` 里的那种）→ 点分十进制。
+/// `1.2.3.4` → `u32`（YTHT 的 `lasthost` 就是 32 位地址按主机序存着）。
+fn text_to_ip(text: &str) -> u64 {
+    text.parse::<std::net::Ipv4Addr>()
+        .map_or(0, |addr| u64::from(u32::from(addr)))
+}
+
 fn ip_to_text(ip: u64) -> String {
     let value = u32::try_from(ip & 0xffff_ffff).unwrap_or(0);
     match value {
@@ -5269,4 +5464,335 @@ where
     conn.draw(&[message]).await?;
     let _ = conn.read_byte().await?;
     Ok(())
+}
+
+/// 逐行读，空行或单独一个 `.` 结束（`vedit` 的简化版，建箱时的描述正文用）。
+async fn edit_lines<S>(conn: &mut Conn<S>, hint: &str) -> io::Result<String>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    // 每一步清屏只留当前提示：不清的话表单会一层层堆下去，24 行一会就滚没了。
+    conn.draw(&[hint.to_owned()]).await?;
+    let mut out = String::new();
+    loop {
+        let Some(line) = conn.read_line(true).await? else {
+            break;
+        };
+        conn.write_str("\r\n").await?;
+        let entry = String::from_utf8_lossy(&trim(&line)).into_owned();
+        if entry.is_empty() || entry == "." {
+            break;
+        }
+        out.push_str(&entry);
+        out.push('\n');
+    }
+    Ok(out)
+}
+
+/// 问一行（建箱表单里那些"输入天数/标题"的问答）。
+async fn ask_line<S>(
+    conn: &mut Conn<S>,
+    prompt: &str,
+    extra: Option<&str>,
+) -> io::Result<Option<String>>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    // `extra` 用来在问题上面多挂一行说明（选项录入的"一项一行"提示会用到）：
+    // 提示必须在同一次 `draw` 里，否则下一次 `draw` 清屏就把它抹了。
+    let mut lines = Vec::with_capacity(2);
+    if let Some(extra) = extra {
+        lines.push(extra.to_owned());
+    }
+    lines.push(prompt.to_owned());
+    conn.draw(&lines).await?;
+    let Some(line) = conn.read_line(true).await? else {
+        return Ok(None);
+    };
+    conn.write_str("\r\n").await?;
+    Ok(Some(String::from_utf8_lossy(&trim(&line)).into_owned()))
+}
+
+/// 建投票箱（`vote.c` 的 `vote_maintain()`）：`a` 键，版主或站长可用。
+///
+/// 顺序与上游一致：类型 → 是否公开 → 是否限穿梭 IP →（站长）是否限白名单 →
+/// 描述正文（`desc.<opendate>`）→ 持续天数 → 标题 → 选项/票数。
+/// 选项最多 16 项（原版 32 项分两列画，80×24 一屏放 16 项更好输）。
+async fn vote_maintain_flow<S>(
+    conn: &mut Conn<S>,
+    site: &Site,
+    text: &SessionText,
+    user: &SessionUser,
+    board: &str,
+) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    use ryst_records::StrField;
+    use ryst_records::vote::{
+        VOTE_FLAG_LIMITED, VOTE_FLAG_LIMITIP, VOTE_FLAG_OPENED, VoteBal, VoteKind,
+    };
+
+    if !can_maintain_vote(site, user, board) {
+        conn.draw(std::slice::from_ref(&text.vote_not_bm)).await?;
+        let _ = conn.read_byte().await?;
+        return Ok(());
+    }
+
+    // 1) 类型：1..5 建箱，6 取消。
+    let Some(entry) = ask_line(conn, &text.vote_main_kind, None).await? else {
+        return Ok(());
+    };
+    let kind = match entry.chars().next() {
+        Some('1') => VoteKind::YesNo,
+        Some('2') => VoteKind::Single,
+        Some('3') => VoteKind::Multi,
+        Some('4') => VoteKind::Value,
+        Some('5') => VoteKind::Asking,
+        _ => {
+            conn.draw(std::slice::from_ref(&text.vote_main_cancel))
+                .await?;
+            let _ = conn.read_byte().await?;
+            return Ok(());
+        }
+    };
+
+    // 2) 三个开关（原版 `askyn`，回车算"是"）。
+    let mut flag = 0i16;
+    if confirm(conn, text, &text.vote_main_open).await? {
+        flag |= VOTE_FLAG_OPENED;
+    }
+    if confirm(conn, text, &text.vote_main_limitip).await? {
+        flag |= VOTE_FLAG_LIMITIP;
+    }
+    if ryst_admin::Perms::new(user.userlevel).sysop()
+        && confirm(conn, text, &text.vote_main_limited).await?
+    {
+        flag |= VOTE_FLAG_LIMITED;
+    }
+
+    // 3) 描述正文（原版先定 `opendate` 再 `vedit(desc.<opendate>)`）。
+    let opendate = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| i64::try_from(elapsed.as_secs()).unwrap_or(0));
+    let desc = edit_lines(conn, &text.vote_main_desc).await?;
+
+    // 4) 持续天数（空＝1 天；999 只是挨骂，不拦）。
+    let days = match ask_line(conn, &text.vote_main_days, None).await? {
+        Some(entry) => entry.parse::<i32>().unwrap_or(1).max(1),
+        None => return Ok(()),
+    };
+    if days == 999 {
+        conn.draw_wrapped(std::slice::from_ref(&text.vote_main_days_bad))
+            .await?;
+    }
+
+    // 5) 标题（不许空）。
+    let title = loop {
+        let Some(entry) = ask_line(conn, &text.vote_main_subject, None).await? else {
+            return Ok(());
+        };
+        if !entry.is_empty() {
+            break entry;
+        }
+    };
+
+    // 6) 选项（是非类固定三项；问答类没有选项）。
+    let mut items: Vec<String> = Vec::new();
+    let maxtkt = match kind {
+        VoteKind::YesNo => {
+            items = vec![
+                text.vote_main_yn0.clone(),
+                text.vote_main_yn1.clone(),
+                text.vote_main_yn2.clone(),
+            ];
+            1
+        }
+        VoteKind::Asking => 0,
+        VoteKind::Value => {
+            let entry = ask_line(conn, &text.vote_main_maxval, None).await?;
+            entry
+                .and_then(|line| line.parse::<i32>().ok())
+                .filter(|value| *value > 0)
+                .unwrap_or(100)
+        }
+        VoteKind::Single | VoteKind::Multi => {
+            loop {
+                if items.len() >= 16 {
+                    break;
+                }
+                let letter = char::from(b'A' + u8::try_from(items.len()).unwrap_or(0)).to_string();
+                let prompt = text.fill(&text.vote_main_item, &[("letter", &letter)]);
+                let extra = items
+                    .is_empty()
+                    .then_some(text.vote_main_items.as_str())
+                    .filter(|line| !line.is_empty());
+                let Some(entry) = ask_line(conn, &prompt, extra).await? else {
+                    return Ok(());
+                };
+                if entry.is_empty() {
+                    if items.len() >= 2 {
+                        break;
+                    }
+                    conn.draw_wrapped(std::slice::from_ref(&text.vote_main_need_two))
+                        .await?;
+                    items.clear();
+                    continue;
+                }
+                items.push(entry);
+            }
+            if kind == VoteKind::Single {
+                1
+            } else {
+                loop {
+                    let Some(entry) = ask_line(conn, &text.vote_main_maxtkt, None).await? else {
+                        return Ok(());
+                    };
+                    let parsed = entry.parse::<i32>().unwrap_or(2);
+                    let value = if parsed <= 1 { 2 } else { parsed };
+                    if value <= i32::try_from(items.len()).unwrap_or(0) {
+                        break value;
+                    }
+                }
+            }
+        }
+    };
+
+    // 7) 落盘：`vote/<board>/control` 追加一条 + 写 `desc.<opendate>`。
+    let mut bal = VoteBal {
+        userid: StrField::new(user.userid.as_bytes()),
+        title: StrField::new(&gbk_fixed(&title, 79)),
+        kind: kind.to_byte(),
+        items: [[0u8; 38]; 32],
+        maxdays: days,
+        maxtkt,
+        totalitems: i16::try_from(items.len()).unwrap_or(0),
+        flag,
+        opendate,
+    };
+    for (index, item) in items.iter().enumerate().take(32) {
+        let bytes = gbk_lossy(item);
+        let take = bytes.len().min(37);
+        bal.items[index][..take].copy_from_slice(&bytes[..take]);
+    }
+    let dir_path = site.root().join("vote").join(board);
+    let Some(dir) = std::fs::create_dir_all(&dir_path)
+        .ok()
+        .and_then(|()| ryst_records::vote::VoteDir::open(site.root(), board))
+    else {
+        conn.draw_wrapped(&[text.fill(
+            &text.vote_op_failed,
+            &[("error", &dir_path.display().to_string())],
+        )])
+        .await?;
+        let _ = conn.read_byte().await?;
+        return Ok(());
+    };
+    let outcome = dir
+        .append_box(&bal)
+        .and_then(|()| dir.write_desc(opendate, &gbk_lossy(&desc)));
+    match outcome {
+        Ok(()) => {
+            conn.draw_wrapped(std::slice::from_ref(&text.vote_main_ok))
+                .await?;
+        }
+        Err(error) => {
+            conn.draw_wrapped(&[text.fill(&text.vote_op_failed, &[("error", &error.to_string())])])
+                .await?;
+        }
+    }
+    let _ = conn.read_byte().await?;
+    Ok(())
+}
+
+/// 开票后给版面发公告帖（`mk_result()` 里的 `postfile()`）。
+///
+/// 原版发三篇：`vote` 版和自己版各一篇结果 + 公开箱再加两篇参与情况
+/// （按投票人 / 按 IP）。作者记成**开箱人**（原版是"当时正在进站的那个人"，
+/// 后台自动开票时那个值没有意义）。
+fn auto_post_results(
+    site: &Site,
+    info: &SiteInfo,
+    board_name: &str,
+    bal: &ryst_records::vote::VoteBal,
+) {
+    let Some(dir) = ryst_records::vote::VoteDir::open(site.root(), board_name) else {
+        return;
+    };
+    let Some(results) = dir.results().map(|bytes| ryst_board::decode_gbk(&bytes)) else {
+        return;
+    };
+    let author = String::from_utf8_lossy(&trim(bal.userid.as_bytes())).into_owned();
+    if author.is_empty() {
+        return;
+    }
+    let nick = passwd_nick(site, &author);
+    let title = ryst_board::decode_gbk(bal.title.as_bytes());
+    let log = dir
+        .log()
+        .map(|bytes| ryst_board::decode_gbk(&bytes))
+        .unwrap_or_default();
+    let slog = dir
+        .slog()
+        .map(|bytes| ryst_board::decode_gbk(&bytes))
+        .unwrap_or_default();
+
+    for target in ["vote", board_name] {
+        if site.board(target).is_err() {
+            continue;
+        }
+        let subject = if target == "vote" {
+            format!("[公告] {board_name} 版的投票结果")
+        } else {
+            format!("[投票结果] {title}")
+        };
+        let _ = post_note(site, info, target, &subject, &results, &author, &nick);
+        if bal.is_open() && !log.is_empty() {
+            let subject = format!("[公告] {board_name} 版的投票参与情况");
+            let _ = post_note(site, info, target, &subject, &log, &author, &nick);
+            if !slog.is_empty() {
+                let subject = format!("[公告] {board_name} 版的投票参与情况(by IP)");
+                let _ = post_note(site, info, target, &subject, &slog, &author, &nick);
+            }
+        }
+    }
+}
+
+fn post_note(
+    site: &Site,
+    info: &SiteInfo,
+    board: &str,
+    title: &str,
+    body: &str,
+    author: &str,
+    nick: &str,
+) -> Result<(), ryst_records::RecordError> {
+    let board = site.board(board)?;
+    board.post(&ryst_board::post::Post {
+        author,
+        nick,
+        title,
+        body,
+        site_name: &info.name,
+        domain: &info.domain,
+        parent: None,
+    })?;
+    Ok(())
+}
+
+/// 从 `.PASSWDS` 取昵称（发信头括号里那个），取不到就用 userid。
+fn passwd_nick(site: &Site, userid: &str) -> String {
+    PasswdFile::open(site.root().join(".PASSWDS"))
+        .ok()
+        .and_then(|file| {
+            let index = file.find(userid.as_bytes())?;
+            let record = file.get(index).ok()?;
+            // 定长字段后面全是 NUL，`trim` 不会去掉它们，必须先按 NUL 截断。
+            let raw = record.username.as_bytes();
+            let end = raw.iter().position(|byte| *byte == 0).unwrap_or(raw.len());
+            // `.PASSWDS` 里是站点编码（GBK），不是终端来的 UTF-8。
+            let nick = ryst_board::decode_gbk(&raw[..end]);
+            (!nick.trim().is_empty()).then(|| nick.trim().to_owned())
+        })
+        .unwrap_or_else(|| userid.to_owned())
 }

@@ -284,7 +284,8 @@ admin-wall-done = 已广播：{ $text }。按任意键返回
 
 vote-none = 抱歉，目前并没有任何投票举行。按任意键返回
 vote-title = [投票箱列表]
-vote-hint = [e,q] 离开  高亮度表示尚未投票
+vote-hint = [a]开新投票 [o]开票 [d]关箱 [R]看结果 [e,q]离开  高亮度表示尚未投票
+vote-list-empty = （本版还没有投票箱）
 login-welcome-guest = 欢迎，{ $user }。
 
 vote-need-login = 对不起，您还没有通过注册呢。按任意键返回
@@ -322,3 +323,25 @@ vote-tally-done = 已开票，这个版还剩 { $count } 个投票箱。按任�
 vote-close-confirm = 确定强制关闭这个投票箱吗？不会生成结果，票也一起删掉。【{ $title }】(y/n)
 vote-close-done = 已关闭，这个版还剩 { $count } 个投票箱。按任意键返回
 vote-op-failed = 操作失败：{ $error }。按任意键返回
+
+vote-from-shuttle = 对不起，您从穿梭站连来，不能投票。按任意键返回
+vote-no-electorate = 对不起，您没有选举权。按任意键返回
+
+vote-main-kind = [建立投票箱] (1)是非, (2)单选, (3)复选, (4)数值 (5)问答 (6)取消 ? :
+vote-main-cancel = 取消此次投票。按任意键返回
+vote-main-open = 此次投票结果是否公开
+vote-main-limitip = 此次投票是否限制穿梭 IP
+vote-main-limited = 此次投票是否限制投票人? (需要先由系统维护生成名单)
+vote-main-desc = 请按任何键开始编辑此次 [投票的描述]（逐行输入，空行结束）:
+vote-main-days = 此次投票持续几天 (默认1天):
+vote-main-days-bad = 这是变态...
+vote-main-subject = 投票箱的标题:
+vote-main-items = 请依次输入各个选项（至少两项，空行结束）:
+vote-main-item = { $letter }) 
+vote-main-need-two = 至少要输两个选项。
+vote-main-maxtkt = 一个人最多几票? [2]:
+vote-main-maxval = 输入数值最大不得超过 [100] :
+vote-main-ok = 投票箱开好了。按任意键返回
+vote-main-yn0 = 赞成  （是的）
+vote-main-yn1 = 不赞成（不是）
+vote-main-yn2 = 没意见（不清楚）

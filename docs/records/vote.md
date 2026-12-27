@@ -117,5 +117,68 @@ README 里的不变式仍然成立：写出来的文件必须能被 YTHT 原程�
 Ryst 单进程，`ryst serve` 起一个任务每 60 秒扫 `vote/*/control`，
 `opendate + maxdays*86400 < now` 的箱子直接开票（**开票**不是关箱：会留下 `results`）。
 
-一处照抄上游的偏差：原版开完票会给版面发三篇公告帖（结果／参与情况／按 IP），
-Ryst 只落盘不自动发帖——发帖要改 `.DIR` 索引，等发帖链路那一批一起做。
+开完票会顺带发公告帖，见下一节。
+
+## 开票后的自动发帖（`postfile()`）
+
+`mk_result()` 统计完就发帖，原版是直接 `postfile()` 写 `.DIR`；Ryst 走正常的
+`Board::post()`（标题 ≤59 GBK 字节、正文整份 GBK），所以索引和计数器都是正规写进去的。
+
+| 目标版 | 标题 | 正文 |
+|---|---|---|
+| `vote` | `[公告] {board} 版的投票结果` | `results` |
+| `vote` | `[公告] {board} 版的投票参与情况` | `log`（仅公开箱） |
+| `vote` | `[公告] {board} 版的投票参与情况(by IP)` | `slog`（仅公开箱） |
+| `{board}` | `[投票结果] {主题}` | `results` |
+| `{board}` | `[公告] {board} 版的投票参与情况` | `log`（仅公开箱） |
+
+作者记成**开箱人**（原版用的是"当时正在进站的那个人"，后台自动开票时那个值没有意义）；
+昵称从 `.PASSWDS` 的 `username` 取，**按 NUL 截断后按 GBK 解**——定长字段后面全是 NUL，
+`trim()` 去不掉，按 UTF-8 解会把 GBK 的「应」变成替换字符。
+
+`vote` 版不存在时静默跳过（示例站点 `mksite` 已经建好 `vote`/「投票版」）。
+
+## 建箱（`vote_maintain()`）
+
+`a` 键（列表页与空列表都能按），要 `PERM_SYSOP` 或本版版主。表单顺序照上游：
+
+1. `(1)是非 (2)单选 (3)复选 (4)数值 (5)问答 (6)取消`
+2. `此次投票结果是否公开`（回车＝是）→ 置 `VOTE_FLAG_OPENED`
+3. `此次投票是否限制穿梭 IP` → `VOTE_FLAG_LIMITIP`
+4. `此次投票是否限制投票人? (需要先由系统维护生成名单)` → `VOTE_FLAG_LIMITED`，**只问站长**
+5. 描述正文 → `desc.<opendate>`（原版 `vedit`，这里逐行读到空行/`.`）
+6. `此次投票持续几天 (默认1天)`：空或 ≤0 → 1；`999` 打印「这是变态...」但照用
+7. `投票箱的标题`：空则重问
+8. 选项：是非类固定 `赞成  （是的）`/`不赞成（不是）`/`没意见（不清楚）`、`maxtkt=1`；
+   问答类无选项；单选 `maxtkt=1`；多选问「一个人最多几票? [2]」（≤1→2，>项数重问）；
+   数值问「输入数值最大不得超过 [100]」。选项最多 16 项（原版 32 项分两列画，一屏放不下）
+
+落盘：`fs::create_dir_all(vote/<board>)` → `append_box()`（截掉残片后追加 1336 字节）→ `write_desc()`。
+原版还会写 `.VOTE` 标记文件（`setvoteflag`），Ryst 列表直接读 `control`，不写。
+
+建箱成功后原版会给 `vote` 版和本版各发一篇 `[通知] {board} 举办投票：{title}`，**Ryst 暂不发**
+（不是漏了：这三篇通知会把列表刷得很难看，且原版依赖 `get_result_title()` 的临时串，
+等 `vote_maintain` 稳定后再补，见 ROADMAP）。
+
+## 两道投票门槛（`VOTE_FLAG_LIMITED` / `VOTE_FLAG_LIMITIP`）
+
+`user_vote()` 的判定顺序（与上游一致）：
+
+1. `PERM_LOGINOK`
+2. `firstlogin >= opendate - 7*86400`（注册满七天）
+3. `VOTE_FLAG_LIMITIP` 且 `invalid_vote_ip(lasthost)` → 「您从穿梭站连来，不能投票」
+4. `VOTE_FLAG_LIMITED` 且 `userid` 不在 `$BBSHOME/<board>.validlist` → 「您没有选举权」
+5. `VOTE_FLAG_OPENED` 关闭时提示「投票已结束」
+
+`invalid_vote_ip()`：在 `etc/untrust`、`etc/untrust.bbsfulllist`、`etc/bbsnetA.ini`、
+`etc/bbsnet.ini` 里做子串匹配，命中位置前后都不能是数字（防止 `10.0.0.1` 命中 `110.0.0.10`）。
+
+`valid_list()` 按行切、去 ``、去空行，返回原始字节以便做 `strcmp` 式比较（**大小写敏感**）。
+
+配套修的两处（不修这两道门槛就是摆设）：
+
+- **登录写回 `.PASSWDS`**：`lasthost`/`ip`/`lastlogin`/`numlogins`。原版 `login.c` 也写；
+  不写的话 `lasthost` 恒为 0，穿梭站判定永远拿不到 IP、参与情况的 IP 列永远是空的。
+- **telnet 协商加 `BINARY`**（`IAC WILL BINARY` + `IAC DO BINARY`，RFC 856）：不加的话
+  客户端按 7 位截断，中文 UTF-8 里的 `0x9D` 会被折成 `0x1D`（GNU telnet 的 `Ctrl-]` 转义），
+  输入中文标题直接进 telnet 命令模式——实测踩到的。

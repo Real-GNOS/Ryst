@@ -1,6 +1,8 @@
 //! telnet 协商的字节级测试：用真实客户端会发的字节序列打状态机。
 
-use ryst_telnet::{DO, Event, IAC, OPT_NAWS, OPT_TTYPE, SB, SE, TelnetCodec, WILL, WONT};
+use ryst_telnet::{
+    DO, Event, IAC, OPT_BINARY, OPT_NAWS, OPT_TTYPE, SB, SE, TelnetCodec, WILL, WONT,
+};
 
 fn naws(cols: u16, rows: u16) -> Vec<u8> {
     let mut v = vec![IAC, SB, OPT_NAWS];
@@ -17,13 +19,14 @@ fn defaults_are_80x24() {
 }
 
 #[test]
-fn greeting_asks_for_echo_sga_ttype_naws() {
+fn greeting_asks_for_binary_echo_sga_ttype_naws() {
     let codec = TelnetCodec::new();
     let g = codec.greeting();
     assert_eq!(
         g,
         vec![
-            IAC, WILL, 1, IAC, WILL, 3, IAC, DO, OPT_TTYPE, IAC, DO, OPT_NAWS
+            IAC, WILL, OPT_BINARY, IAC, DO, OPT_BINARY, IAC, WILL, 1, IAC, WILL, 3, IAC, DO,
+            OPT_TTYPE, IAC, DO, OPT_NAWS
         ]
     );
 }

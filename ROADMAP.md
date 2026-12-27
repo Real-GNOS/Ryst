@@ -189,10 +189,16 @@ M2 刻意顺延（写进未做项，不是遗漏）：编辑器区块选择/剪�
       平均值、问答只列作答），公开箱另写 `log`/`slog`（后者按 IP 排序），然后从 `control` 删箱；
       `d` 强制关箱（不生成结果，票一起删）；`R` 看 `results`；`ryst serve` 每 60 秒扫一遍，
       过期箱（`opendate + maxdays*86400 < now`）自动开票——`docs/records/vote.md`
-- [ ] 开票后的自动发帖：原版 `postfile()` 给版面发「投票结果」「投票参与情况」「按 IP」三篇公告，
-      要动 `.DIR` 索引，跟发帖链路一起做
-- [ ] 开新投票 `vote_maintain()`：版主建箱（类型/是否公开/限 IP/天数/标题/选项数/可投票数）
-- [ ] `VOTE_FLAG_LIMITED`（`<board>.validlist` 白名单）、`VOTE_FLAG_LIMITIP`（穿梭站判定）；
+- [x] **开票后的自动发帖**（`postfile()`）：`vote` 版发「[公告] X 版的投票结果」+ 公开箱再发
+      「投票参与情况」「(by IP)」，本版发「[投票结果] 标题」同两篇；作者记成开箱人，
+      昵称从 `.PASSWDS`（GBK）取——`docs/records/vote.md`
+- [x] **开新投票**（`vote_maintain()`）：`a` 键，版主/站长；类型 1..5 → 是否公开 → 是否限穿梭 IP →
+      站长才有「限白名单」→ 描述正文（`desc.<opendate>`，逐行读到空行）→ 天数 → 标题 → 选项/票数，
+      是非类固定三项、单选 `maxtkt=1`、多选问票数、数值问上限、问答无选项——`docs/records/vote.md`
+- [x] `VOTE_FLAG_LIMITED`（`<board>.validlist` 白名单，逐行 `strcmp` 大小写敏感）、
+      `VOTE_FLAG_LIMITIP`（穿梭站判定：`etc/untrust`/`etc/untrust.bbsfulllist`/`etc/bbsnetA.ini`/
+      `etc/bbsnet.ini` 里 `memmem` 子串匹配且前后不能是数字）；登录时写回 `lasthost`/`ip`/
+      `lastlogin`/`numlogins`，否则 IP 那道门槛永远拿不到地址；
       `multivote()` 的 `strollvote`（按 `time()%totalitems` 打乱选项位置防机器人）**故意不实现**，
       它会让同一箱每次进屏顺序不同、破坏逐字节锁定的版式
 - [ ] 站务密码（`check_systempasswd`）、删账号（`d_user`）、开版/改版/删版

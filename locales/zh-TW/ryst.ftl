@@ -283,7 +283,8 @@ admin-wall-done = 已廣播：{ $text }。按任意鍵返回
 
 vote-none = 抱歉，目前並沒有任何投票舉行。按任意鍵返回
 vote-title = [投票箱列表]
-vote-hint = [e,q] 離開  高亮度表示尚未投票
+vote-hint = [a]開新投票 [o]開票 [d]關箱 [R]看結果 [e,q]離開  高亮度表示尚未投票
+vote-list-empty = （本版還沒有投票箱）
 login-welcome-guest = 歡迎，{ $user }。
 
 vote-need-login = 對不起，您還沒有通過註冊呢。按任意鍵返回
@@ -321,3 +322,25 @@ vote-tally-done = 已開票，這個版還剩 { $count } 個投票箱。按任�
 vote-close-confirm = 確定強制關閉這個投票箱嗎？不會產生結果，票也一起刪掉。【{ $title }】(y/n)
 vote-close-done = 已關閉，這個版還剩 { $count } 個投票箱。按任意鍵返回
 vote-op-failed = 操作失敗：{ $error }。按任意鍵返回
+
+vote-from-shuttle = 對不起，您從穿梭站連來，不能投票。按任意鍵返回
+vote-no-electorate = 對不起，您沒有選舉權。按任意鍵返回
+
+vote-main-kind = [建立投票箱] (1)是非, (2)單選, (3)複選, (4)數值 (5)問答 (6)取消 ? :
+vote-main-cancel = 取消此次投票。按任意鍵返回
+vote-main-open = 此次投票結果是否公開
+vote-main-limitip = 此次投票是否限制穿梭 IP
+vote-main-limited = 此次投票是否限制投票人? (需要先由系統維護生成名單)
+vote-main-desc = 請按任何鍵開始編輯此次 [投票的描述]（逐行輸入，空行結束）:
+vote-main-days = 此次投票持續幾天 (預設1天):
+vote-main-days-bad = 這是變態...
+vote-main-subject = 投票箱的標題:
+vote-main-items = 請依次輸入各個選項（至少兩項，空行結束）:
+vote-main-item = { $letter }) 
+vote-main-need-two = 至少要輸入兩個選項。
+vote-main-maxtkt = 一個人最多幾票? [2]:
+vote-main-maxval = 輸入數值最大不得超過 [100] :
+vote-main-ok = 投票箱開好了。按任意鍵返回
+vote-main-yn0 = 贊成  （是的）
+vote-main-yn1 = 不贊成（不是）
+vote-main-yn2 = 沒意見（不清楚）

@@ -81,10 +81,10 @@ fn build(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
     passwd.set(1, &guest)?;
     passwd.save()?;
 
-    // ---- .BOARDS：一个版面 Test /「测试版」 ----
+    // ---- .BOARDS：两个版面 Test /「测试版」、vote /「投票版」 ----
     let mut table = BoardTable::from_bytes(
         bbshome.join(".BOARDS").display().to_string(),
-        vec![0u8; 512],
+        vec![0u8; 1024],
     )?;
     let mut board = BoardHeader {
         filename: *b"Test\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0",
@@ -92,7 +92,20 @@ fn build(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
     };
     board.title[..6].copy_from_slice(&[0xb2, 0xe2, 0xca, 0xd4, 0xb0, 0xe6]); // GBK「测试版」
     table.set(0, &board)?;
+    // 原版站点一定有 `vote` 版（`VOTEBOARD`）：开票结果和参与情况都往这儿发公告。
+    let mut vote_board = BoardHeader {
+        filename: *b"vote\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0",
+        ..BoardHeader::default()
+    };
+    vote_board.title[..6].copy_from_slice(&[0xcd, 0xb6, 0xc6, 0xb1, 0xb0, 0xe6]); // GBK「投票版」
+    table.set(1, &vote_board)?;
     table.save()?;
+    std::fs::create_dir_all(bbshome.join("boards/vote"))?;
+    BoardDir::from_bytes(
+        bbshome.join("boards/vote/.DIR").display().to_string(),
+        Vec::new(),
+    )?
+    .save()?;
 
     // ---- .DIR + 正文：两篇文章 ----
     let mut dir_file = BoardDir::from_bytes(
