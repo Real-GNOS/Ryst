@@ -276,3 +276,7 @@ admin-kick-done = { $user } has been kicked off. Press any key.
 admin-kick-missing = { $user } is not online. Press any key.
 admin-wall-prompt = Message to broadcast: 
 admin-wall-done = Broadcast: { $text }. Press any key.
+
+vote-none = Sorry, there are no ballots running right now. Press any key.
+vote-title = [Ballots]
+vote-hint = [e,q] leave  bold rows are ballots you have not voted on yet

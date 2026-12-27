@@ -274,3 +274,7 @@ admin-kick-done = { $user } 已被請出本站。按任意鍵返回
 admin-kick-missing = { $user } 不在使用者列表上。按任意鍵返回
 admin-wall-prompt = 全站廣播的內容: 
 admin-wall-done = 已廣播：{ $text }。按任意鍵返回
+
+vote-none = 抱歉，目前並沒有任何投票舉行。按任意鍵返回
+vote-title = [投票箱列表]
+vote-hint = [e,q] 離開  高亮度表示尚未投票

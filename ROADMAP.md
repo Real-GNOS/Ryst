@@ -171,7 +171,8 @@ M2 刻意顺延（写进未做项，不是遗漏）：编辑器区块选择/剪�
         `k` 踢人（`PERM_SYSOP`，被踢会话在 200ms 轮询里自己发现并收尾）；
         选中行只在第 0 列画 `>`，版式其余 78 列不动（`docs/tui-style.md` §13）
   - [x] 站务菜单（`comm_lists.c` 的 `sysconf_cmdlist` + `xyz.c`）、封禁（`delete.c` 的 `kick_user` + `x_denylevel`）、全站广播（`wall`）——`docs/admin.md`
-- [ ] 投票（`vote.c`：`m_vote`/`x_vote`/`x_results`，落盘 `vote/<board>/{control,flag.<t>,desc.<t>,newlog.<t>,results}`）
+- [x] 投票落盘格式（`vote.h` 三个结构，`tools/vote_probe.c` 实测偏移）+ 投票箱列表（`v`，`voteexp()`/`printvote()` 版式）——`docs/records/vote.md`
+- [ ] 投票本身：`user_vote()`（单选/多选/是-否/数值/连署）+ `m_vote()` 开票 + `x_results()`/`mk_result()` 结果
 - [ ] 站务密码（`check_systempasswd`）、删账号（`d_user`）、开版/改版/删版
 - [ ] 站内游戏 `killer.c`（**不是封禁**，是"杀人游戏"；`station.c` 是 `bbschatd`，已由 `ryst servchat` 覆盖）
 - [ ] `ryst-ssh`：`russh` 接入，与 telnet 共用会话层

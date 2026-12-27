@@ -61,6 +61,12 @@ time_t   size=8
 原版一律 `get_record`/`get_num_records` 按固定宽度切，末尾半条丢掉。Ryst 的
 `VoteDir` 用 `chunks_exact`，行为一致；文件不存在当空表（不是错误）。
 
+## 已实现 / 未实现
+
+- 已实现：`VoteDir` 读取 + 版面内 `v` 的投票箱列表（表头与数据行逐列对齐
+  `voteexp()`/`printvote()`，未投票的行加 `\x1b[1m` 高亮）。
+- 未实现：`user_vote()` 投票、`m_vote()` 开票、`x_results()`/`mk_result()` 结果。
+
 ## 写入规则（还没做）
 
 开票 `m_vote()` 与投票 `user_vote()` 的写盘路径还没实现，见 `ROADMAP.md`。

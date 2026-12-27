@@ -250,6 +250,12 @@ pub struct SessionText {
     pub admin_wall_prompt: String,
     /// 广播完了。
     pub admin_wall_done: String,
+    /// 这个版没有投票箱。
+    pub vote_none: String,
+    /// 投票箱列表标题。
+    pub vote_title: String,
+    /// 投票箱列表提示行。
+    pub vote_hint: String,
     /// 排序方式：按代号。
     pub sort_id: String,
     /// 排序方式：按来源。
@@ -591,6 +597,9 @@ impl SessionText {
             admin_kick_missing: i18n.text("admin-kick-missing", Some(&placeholder("user"))),
             admin_wall_prompt: i18n.text("admin-wall-prompt", None),
             admin_wall_done: i18n.text("admin-wall-done", Some(&placeholder("text"))),
+            vote_none: i18n.text("vote-none", None),
+            vote_title: i18n.text("vote-title", None),
+            vote_hint: i18n.text("vote-hint", None),
             sort_id: i18n.text("sort-id", None),
             sort_ip: i18n.text("sort-ip", None),
             sort_mode: i18n.text("sort-mode", None),
@@ -1383,7 +1392,7 @@ where
                 continue;
             }
         };
-        board_view(conn, &board, text, user, info).await?;
+        board_view(conn, &board, text, user, info, site).await?;
     }
 }
 
@@ -1394,6 +1403,7 @@ async fn board_view<S>(
     text: &SessionText,
     user: &SessionUser,
     info: &SiteInfo,
+    site: &Site,
 ) -> io::Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -1464,6 +1474,11 @@ where
         let entry = String::from_utf8_lossy(&input).into_owned();
         if entry.eq_ignore_ascii_case("q") {
             return Ok(());
+        }
+        // `v`：投票箱列表（原版 `b_vote()`／`voteexp()`／`printvote()`）。
+        if entry.eq_ignore_ascii_case("v") {
+            vote_list(conn, site, text, user, board.name()).await?;
+            continue;
         }
         if entry.eq_ignore_ascii_case("p") {
             if let Some(posted) = compose_and_post(conn, board, text, user, info, None).await? {
@@ -3781,6 +3796,87 @@ fn idle_text(diff: i64) -> String {
     } else {
         "   ".to_owned()
     }
+}
+
+/// 投票箱列表（`vote.c` 的 `voteexp()` + `printvote()`）。
+///
+/// 只读：开票（`m_vote`）、投票（`user_vote`）、结果（`x_results`）还没做，
+/// 见 `ROADMAP.md`。版式照原版两张表：
+///
+/// - 表头 `\033[1;44m编号 开启投票箱者 开启日 %-37s   类别 天数 人数\033[m`
+/// - 数据 `" %s%3d %-12.12s %-6.6s %-37.37s %c %-4.4s %3d  %4d"，未投票前置
+///   `\033[1m`（高亮度＝还没投）
+async fn vote_list<S>(
+    conn: &mut Conn<S>,
+    site: &Site,
+    text: &SessionText,
+    user: &SessionUser,
+    board: &str,
+) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let Some(dir) = ryst_records::vote::VoteDir::open(site.root(), board) else {
+        conn.draw(std::slice::from_ref(&text.vote_none)).await?;
+        let _ = conn.read_byte().await?;
+        return Ok(());
+    };
+    let boxes = dir.boxes().unwrap_or_default();
+    if boxes.is_empty() {
+        conn.draw(std::slice::from_ref(&text.vote_none)).await?;
+        let _ = conn.read_byte().await?;
+        return Ok(());
+    }
+    loop {
+        let rows = conn.rows.saturating_sub(4).max(1);
+        let pages = boxes.len().div_ceil(rows).max(1);
+        let mut lines = vec![text.vote_title.clone(), ytht::paint_vote_header()];
+        for (offset, bal) in boxes.iter().enumerate().take(rows) {
+            let index = offset + 1;
+            let kind = ryst_records::vote::VoteKind::from_byte(bal.kind)
+                .map_or("????", ryst_records::vote::VoteKind::short_name);
+            let date = vote_date(bal.opendate);
+            let voted = dir
+                .has_voted(bal.opendate, user.userid.as_bytes())
+                .unwrap_or(false);
+            let count = dir.flags(bal.opendate).map_or(0, |flags| flags.len());
+            lines.push(ytht::vote_row(
+                index,
+                &String::from_utf8_lossy(bal.userid.as_bytes()),
+                &date,
+                &ryst_board::decode_gbk(bal.title.as_bytes()),
+                bal.is_open(),
+                kind,
+                bal.maxdays,
+                count,
+                !voted,
+            ));
+        }
+        lines.push(text.vote_hint.clone());
+        conn.draw(&lines).await?;
+        let Some(line) = conn.read_command().await? else {
+            return Ok(());
+        };
+        let entry = String::from_utf8_lossy(&trim(&line)).into_owned();
+        if entry.eq_ignore_ascii_case("q") || entry.eq_ignore_ascii_case("e") {
+            return Ok(());
+        }
+        if entry.is_empty() {
+            // 只有一页时 `回车` 也当离开（原版 `choose` 的行为）。
+            if pages <= 1 {
+                return Ok(());
+            }
+        }
+    }
+}
+
+/// `ctime(opendate) + 4` 的前 6 列，即 `Mmm dd`（原版 `%-6.6s`）。
+fn vote_date(opendate: i64) -> String {
+    let Ok(ts) = time::OffsetDateTime::from_unix_timestamp(opendate) else {
+        return "      ".to_owned();
+    };
+    let month = ts.month().to_string();
+    format!("{} {:02}", &month[..3.min(month.len())], ts.day())
 }
 
 /// Fluent 的多行值里换行是原样保留的，画屏时要拆成一行行。

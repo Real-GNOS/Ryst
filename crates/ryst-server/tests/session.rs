@@ -1947,3 +1947,76 @@ async fn admin_menu_deny_level_wall_and_kick() {
     me.send("q").await;
     me.expect("版面列表").await;
 }
+
+/// 投票箱列表：表头 + 数据行 + 未投票高亮，全部按 `vote.c` 的列宽。
+#[tokio::test]
+async fn vote_list_shows_ballots_with_ytht_columns() {
+    let dir = tempdir("vote-list");
+    let bbshome = fixture(&dir, 0x1234_5678, false);
+    // 造一个投票箱：`vote/Test/control` 一条 `struct votebal`，`flag.<t>` 空。
+    let vote = bbshome.join("vote").join("Test");
+    std::fs::create_dir_all(&vote).unwrap();
+    let mut bal = ryst_records::vote::VoteBal {
+        userid: StrField::new(b"sysop"),
+        // 磁盘上是 GBK（`vote.c` 里 title 就是 GBK 字节）。
+        title: StrField::new(&ryst_board::post::encode_gbk("要不要关站一天").expect("GBK 编码")),
+        kind: ryst_records::vote::VoteKind::Single.to_byte(),
+        items: [[0u8; 38]; 32],
+        maxdays: 3,
+        maxtkt: 1,
+        totalitems: 2,
+        flag: 1,
+        opendate: 1_700_000_000,
+    };
+    bal.items[0][..1].copy_from_slice(b"A");
+    bal.items[1][..1].copy_from_slice(b"B");
+    std::fs::write(vote.join("control"), bal.to_bytes()).unwrap();
+
+    let (addr, listener) = start(&dir, bbshome.clone()).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut me = Client::connect(addr).await;
+    me.expect("测试站").await;
+    me.login("test", "secret").await;
+    me.expect("版面列表").await;
+    me.send("1\r").await;
+    me.expect("测试版").await;
+    me.send("v\r").await;
+    me.expect("[投票箱列表]").await;
+    me.expect("投票主题").await;
+    me.expect("要不要关站一天").await;
+    me.expect("Sing").await;
+    me.expect("高亮度表示尚未投票").await;
+    me.send("q\r").await;
+    me.expect("测试版").await;
+}
+
+/// 没有投票的版：`v` 给一句抱歉，不画空表。
+#[tokio::test]
+async fn vote_list_without_ballots_says_so() {
+    let dir = tempdir("vote-none");
+    let bbshome = fixture(&dir, 0x1234_9999, false);
+    let (addr, listener) = start(&dir, bbshome).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut me = Client::connect(addr).await;
+    me.expect("测试站").await;
+    me.login("test", "secret").await;
+    me.expect("版面列表").await;
+    me.send("1\r").await;
+    me.expect("测试版").await;
+    me.send("v\r").await;
+    me.expect("没有任何投票").await;
+    me.send(" ").await;
+    me.expect("测试版").await;
+}

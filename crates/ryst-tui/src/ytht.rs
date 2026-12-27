@@ -790,3 +790,107 @@ impl UserRow<'_> {
 pub fn user_header_styled_of(header: &str) -> String {
     crate::sgr::paint(crate::sgr::HEADER, header)
 }
+
+// ---------------- 投票箱列表（`vote.c` 的 `voteexp()` / `printvote()`）----------------
+//
+// 两张表的列宽逐列对齐原版 sprintf：
+//   表头 `"编号 开启投票箱者 开启日 %-37s   类别 天数 人数"`（79 列）
+//   数据 `" %s%3d %-12.12s %-6.6s %-37.37s %c %-4.4s %3d  %4d"`（79 列）
+// 中文按 cell 算，所以用 `pad_cells` 而不是 Rust 的 `{:<37}`。
+
+/// 按 cell 宽度左对齐补满 `cols` 列（超长先截断）。
+#[must_use]
+pub fn pad_cells(text: &str, cols: usize) -> String {
+    let mut out = crate::truncate_cells(text, cols);
+    let width = crate::cell_width(&out);
+    out.push_str(&" ".repeat(cols.saturating_sub(width)));
+    out
+}
+
+/// 投票箱列表的表头：蓝底、37 列的主题列里写「投票主题」。
+#[must_use]
+pub fn paint_vote_header() -> String {
+    format!(
+        "\x1b[1;44m编号 开启投票箱者 开启日 {}   类别 天数 人数\x1b[m",
+        pad_cells("投票主题", 37)
+    )
+}
+
+/// 投票箱列表的一行。
+///
+/// `bold` = 还没投过（原版用高亮度表示），`open` = `VOTE_FLAG_OPENED`（`O`／空格）。
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn vote_row(
+    index: usize,
+    userid: &str,
+    date: &str,
+    title: &str,
+    open: bool,
+    kind: &str,
+    maxdays: i32,
+    voted: usize,
+    bold: bool,
+) -> String {
+    let lead = if bold { "\x1b[1m" } else { "" };
+    format!(
+        " {lead}{index:>3} {} {} {} {} {} {:>3}  {:>4}\x1b[m",
+        pad_cells(userid, 12),
+        pad_cells(date, 6),
+        pad_cells(title, 37),
+        if open { 'O' } else { ' ' },
+        pad_cells(kind, 4),
+        maxdays,
+        voted,
+    )
+}
+
+#[cfg(test)]
+mod vote_layout_tests {
+    use super::*;
+
+    /// 只看可见格数：`cell_width` 会把转义序列当成字符算。
+    fn visible(line: &str) -> usize {
+        let mut out = String::new();
+        let mut chars = line.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c == '\x1b' {
+                if chars.peek() == Some(&'[') {
+                    chars.next();
+                    for c in chars.by_ref() {
+                        if c.is_ascii_alphabetic() {
+                            break;
+                        }
+                    }
+                }
+                continue;
+            }
+            out.push(c);
+        }
+        crate::cell_width(&out)
+    }
+
+    #[test]
+    fn header_is_79_cells() {
+        assert_eq!(visible(&paint_vote_header()), 79);
+    }
+
+    #[test]
+    fn row_is_79_cells_with_and_without_bold() {
+        let plain = vote_row(
+            1,
+            "sysop",
+            "Nov 24",
+            "要不要关站一天",
+            true,
+            "Sing",
+            3,
+            12,
+            false,
+        );
+        assert_eq!(visible(&plain), 79);
+        let bold = vote_row(2, "alice", "Dec 01", "test", false, "Yn", 7, 0, true);
+        assert_eq!(visible(&bold), 79);
+        assert!(bold.contains("\x1b[1m"));
+    }
+}
