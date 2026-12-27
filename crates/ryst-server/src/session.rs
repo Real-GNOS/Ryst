@@ -52,6 +52,8 @@ pub struct SessionText {
     pub login_des: String,
     /// 欢迎语模板，`{user}` 会被替换。
     pub welcome: String,
+    /// 游客的欢迎语（没有等级，别印「（没等级）」）。
+    pub welcome_guest: String,
     /// 游客显示名。
     pub guest_name: String,
     /// 版面列表标题模板，`{count}`。
@@ -455,6 +457,7 @@ impl SessionText {
                 args.set("level", "{level}");
                 i18n.text("login-welcome", Some(&args))
             },
+            welcome_guest: i18n.text("login-welcome-guest", Some(&placeholder("user"))),
             guest_name: i18n.text("guest-name", None),
             exp_levels: [
                 i18n.text("level-exp-none", None),
@@ -890,9 +893,24 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
         }
     }
 
+    /// 全屏重绘，长行先按 `cols` 折开（错误信息那种一句话几十列的最需要）。
+    ///
+    /// 带 SGR 的行不折：`wrap_cells` 会把转义序列当成可见字符量宽度。
+    pub(crate) async fn draw_wrapped(&mut self, lines: &[String]) -> io::Result<()> {
+        let mut flat = Vec::with_capacity(lines.len());
+        for line in lines {
+            if line.is_empty() || line.contains('\x1b') {
+                flat.push(line.clone());
+                continue;
+            }
+            flat.extend(ryst_tui::wrap_cells(line, self.cols));
+        }
+        self.draw(&flat).await
+    }
+
     /// 全屏重绘：清屏 + `rows` 行定长。
     pub(crate) async fn draw(&mut self, lines: &[String]) -> io::Result<()> {
-        let mut out = String::from("\x1b[H\x1b[2J");
+        let mut out = String::from("\x1b[2J\x1b[H");
         for row in 0..self.rows {
             let line = lines.get(row).map_or("", String::as_str);
             out.push_str(&fit_cells(line, self.cols));
@@ -902,6 +920,23 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
                 out.push_str("\r\n");
             }
         }
+        // 末行写满 `cols` 会让真终端进入"待换行"（pending wrap）状态：下一个字符
+        // 先滚一行，屏幕上那行 banner 就被顶掉了。显式把光标移到末行**提示文字之后**，
+        // 既取消 pending wrap，也让接下来的输入接在提示后面而不是盖住提示。
+        // 光标落在**最后一个有内容的行**的末尾（提示行通常在那一行，不在第 24 行）。
+        let mut cursor_row = self.rows;
+        let mut cursor_col = 1;
+        for row in (0..self.rows).rev() {
+            let Some(line) = lines.get(row) else { continue };
+            if line.is_empty() {
+                continue;
+            }
+            cursor_row = row + 1;
+            let width = ryst_tui::cell_width(&ryst_tui::truncate_cells(line, self.cols));
+            cursor_col = width.min(self.cols.saturating_sub(1)) + 1;
+            break;
+        }
+        out.push_str(&format!("\x1b[{};{}H", cursor_row, cursor_col));
         self.write_str(&out).await
     }
 }
@@ -1062,7 +1097,7 @@ where
             Ok(file) => file,
             Err(error) => {
                 let message = text.fill(&text.site_error, &[("error", &error.to_string())]);
-                conn.draw(&[message]).await?;
+                conn.draw_wrapped(&[message]).await?;
                 return Ok(None);
             }
         };
@@ -1235,7 +1270,7 @@ where
         Ok(boards) => boards,
         Err(error) => {
             let message = text.fill(&text.site_error, &[("error", &error.to_string())]);
-            conn.draw(&[message]).await?;
+            conn.draw_wrapped(&[message]).await?;
             return Ok(());
         }
     };
@@ -1263,13 +1298,17 @@ where
             .map(|header| ryst_board::decode_gbk(header.title_bytes()))
             .collect();
         let mut lines = vec![
-            text.fill(
-                &text.welcome,
-                &[
-                    ("user", &display),
-                    ("level", &text.exp_levels[user.level as usize]),
-                ],
-            ),
+            if user.guest {
+                text.fill(&text.welcome_guest, &[("user", &display)])
+            } else {
+                text.fill(
+                    &text.welcome,
+                    &[
+                        ("user", &display),
+                        ("level", &text.exp_levels[user.level as usize]),
+                    ],
+                )
+            },
             text.fill(
                 &text.board_list_title,
                 &[("count", &names.len().to_string())],
@@ -1387,7 +1426,7 @@ where
             Ok(board) => board,
             Err(error) => {
                 let message = text.fill(&text.site_error, &[("error", &error.to_string())]);
-                conn.draw(&[message]).await?;
+                conn.draw_wrapped(&[message]).await?;
                 let _ = conn.read_byte().await?;
                 continue;
             }
@@ -1412,7 +1451,7 @@ where
         Ok(articles) => articles,
         Err(error) => {
             let message = text.fill(&text.site_error, &[("error", &error.to_string())]);
-            conn.draw(&[message]).await?;
+            conn.draw_wrapped(&[message]).await?;
             let _ = conn.read_byte().await?;
             return Ok(());
         }
@@ -1511,7 +1550,7 @@ where
                     Ok(articles) => articles,
                     Err(error) => {
                         let message = text.fill(&text.site_error, &[("error", &error.to_string())]);
-                        conn.draw(&[message]).await?;
+                        conn.draw_wrapped(&[message]).await?;
                         let _ = conn.read_byte().await?;
                         return Ok(());
                     }
@@ -1932,7 +1971,7 @@ where
             Ok(mails) => mails,
             Err(error) => {
                 let message = text.fill(&text.site_error, &[("error", &error.to_string())]);
-                conn.draw(&[message]).await?;
+                conn.draw_wrapped(&[message]).await?;
                 let _ = conn.read_byte().await?;
                 return Ok(());
             }
@@ -2166,7 +2205,7 @@ where
         Ok(passwd) => passwd,
         Err(error) => {
             let message = text.fill(&text.site_error, &[("error", &error.to_string())]);
-            conn.draw(&[message]).await?;
+            conn.draw_wrapped(&[message]).await?;
             let _ = conn.read_byte().await?;
             return Ok(());
         }

@@ -280,3 +280,4 @@ admin-wall-done = Broadcast: { $text }. Press any key.
 vote-none = Sorry, there are no ballots running right now. Press any key.
 vote-title = [Ballots]
 vote-hint = [e,q] leave  bold rows are ballots you have not voted on yet
+login-welcome-guest = Welcome, { $user }.

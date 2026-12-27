@@ -548,10 +548,33 @@ async fn mail_reply_and_delete_from_session() {
 
 /// 把累积的原始字节切成帧：每次 `draw()` 都以 `\x1b[H\x1b[2J` 开头、每行以 `\r\n` 结束。
 /// 取最后一帧 = 用户此刻看到的整屏。
+/// 删掉光标定位序列 `\x1b[<行>;<列>H`：它是 `draw()` 末尾把光标摆到提示行用的，
+/// 不属于版式内容（版式锁定比的是可见文本）。
+fn strip_cup(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(pos) = rest.find("\x1b[") {
+        out.push_str(&rest[..pos]);
+        let tail = &rest[pos + 2..];
+        let end = tail.find('H');
+        match end {
+            Some(end) if tail[..end].chars().all(|c| c.is_ascii_digit() || c == ';') => {
+                rest = &tail[end + 1..];
+            }
+            _ => {
+                out.push_str("\x1b[");
+                rest = tail;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 fn last_frame(seen: &str) -> String {
-    const CLEAR: &str = "\x1b[H\x1b[2J";
+    const CLEAR: &str = "\x1b[2J\x1b[H";
     let start = seen.rfind(CLEAR).expect("没有整屏绘制");
-    let frame = &seen[start + CLEAR.len()..];
+    let frame = strip_cup(&seen[start + CLEAR.len()..]);
     let mut out = String::new();
     for (index, line) in frame.split("\r\n").enumerate() {
         if index == 24 {
@@ -2019,4 +2042,49 @@ async fn vote_list_without_ballots_says_so() {
     me.expect("没有任何投票").await;
     me.send(" ").await;
     me.expect("测试版").await;
+}
+
+/// 站点数据坏了：错误信息要在 80 列里折行，不能被截断成半句话。
+#[tokio::test]
+async fn site_error_is_wrapped_not_truncated() {
+    let dir = tempdir("site-error-wrap");
+    let bbshome = fixture(&dir, 0x2345_6789, false);
+    // `.PASSWDS` 只留 8 字节，`PasswdFile::open` 会报"不是记录宽的整数倍"。
+    std::fs::write(bbshome.join(".PASSWDS"), [0u8; 8]).unwrap();
+
+    let (addr, listener) = start(&dir, bbshome).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut me = Client::connect(addr).await;
+    me.expect("测试站").await;
+    // 代号一进来就要查库，库坏了当场报错并结束会话（还没到问口令那一步）。
+    me.send("test\r").await;
+    // 头一段在原来的行，尾巴折到下一行——能看到"整数倍"就说明没被硬截断。
+    me.expect("站点数据读不出来").await;
+    me.expect("整数倍").await;
+}
+
+/// 游客不该被印上「（没等级）」。
+#[tokio::test]
+async fn guest_welcome_has_no_level() {
+    let dir = tempdir("guest-welcome");
+    let bbshome = fixture(&dir, 0x1234_abcd, false);
+    let (addr, listener) = start(&dir, bbshome).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut me = Client::connect(addr).await;
+    me.expect("测试站").await;
+    me.send("\r").await;
+    me.expect("欢迎，游客。").await;
+    me.expect("版面列表").await;
 }

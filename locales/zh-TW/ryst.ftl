@@ -278,3 +278,4 @@ admin-wall-done = 已廣播：{ $text }。按任意鍵返回
 vote-none = 抱歉，目前並沒有任何投票舉行。按任意鍵返回
 vote-title = [投票箱列表]
 vote-hint = [e,q] 離開  高亮度表示尚未投票
+login-welcome-guest = 歡迎，{ $user }。
