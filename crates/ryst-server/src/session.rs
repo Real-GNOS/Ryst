@@ -264,6 +264,8 @@ pub struct SessionText {
     pub syspw_mismatch: String,
     /// 站务密码：改完了。
     pub syspw_done: String,
+    /// 版务（开版/改版/删版）那一组文案。
+    pub brd: BoardAdminText,
     /// 问要改谁。
     pub admin_user_prompt: String,
     /// 查无此人。
@@ -771,6 +773,39 @@ impl SessionText {
             syspw_again: i18n.text("syspw-again", None),
             syspw_mismatch: i18n.text("syspw-mismatch", None),
             syspw_done: i18n.text("syspw-done", None),
+            brd: BoardAdminText {
+                new_title: i18n.text("brdnew-title", None),
+                new_name: i18n.text("brdnew-name", None),
+                new_bad_name: i18n.text("brdnew-bad-name", None),
+                new_exists: i18n.text("brdnew-exists", None),
+                new_cn: i18n.text("brdnew-cn", None),
+                new_kind: i18n.text("brdnew-kind", None),
+                new_limit: i18n.text("brdnew-limit", None),
+                new_anon: i18n.text("brdnew-anon", None),
+                new_done: i18n.text("brdnew-done", Some(&placeholders(&["board"]))),
+                edit_title: i18n.text("brdedit-title", None),
+                edit_prompt: i18n.text("brdedit-prompt", None),
+                edit_missing: i18n.text("brdedit-missing", None),
+                edit_now: i18n.text(
+                    "brdedit-now",
+                    Some(&placeholders(&["name", "title", "kind", "limit", "anon"])),
+                ),
+                edit_new_name: i18n.text("brdedit-new-name", None),
+                edit_new_title: i18n.text("brdedit-new-title", None),
+                edit_new_kind: i18n.text("brdedit-new-kind", None),
+                edit_new_limit: i18n.text("brdedit-new-limit", None),
+                edit_new_anon: i18n.text("brdedit-new-anon", None),
+                edit_confirm: i18n.text("brdedit-confirm", None),
+                edit_done: i18n.text("brdedit-done", None),
+                del_title: i18n.text("brddel-title", None),
+                del_prompt: i18n.text("brddel-prompt", None),
+                del_missing: i18n.text("brddel-missing", None),
+                del_confirm: i18n.text("brddel-confirm", Some(&placeholders(&["board"]))),
+                del_done: i18n.text("brddel-done", None),
+                cancelled: i18n.text("brd-cancelled", None),
+                yes: i18n.text("brd-yes", None),
+                no: i18n.text("brd-no", None),
+            },
             admin_user_prompt: i18n.text("admin-user-prompt", None),
             admin_user_missing: i18n.text("admin-user-missing", Some(&placeholder("user"))),
             admin_level_title: i18n.text("admin-level-title", Some(&placeholder("user"))),
@@ -1003,6 +1038,12 @@ fn placeholders(names: &[&'static str]) -> fluent_bundle::FluentArgs<'static> {
         let literal: &'static str = match *name {
             "page" => "{page}",
             "pages" => "{pages}",
+            "board" => "{board}",
+            "name" => "{name}",
+            "title" => "{title}",
+            "kind" => "{kind}",
+            "limit" => "{limit}",
+            "anon" => "{anon}",
             _ => "{value}",
         };
         args.set(*name, literal);
@@ -1314,6 +1355,69 @@ pub struct SessionUser {
     pub userlevel: u32,
     /// 登录那一刻算出来的经验头衔（`countexp()` + `cuserexp()`）。
     pub level: ryst_admin::ExpLevel,
+}
+
+/// 开版/改版/删版（`m_newbrd`/`m_editbrd`/`d_board`）的文案。
+///
+/// 单独拎出来是因为这一组有 20 多条，全塞进 [`SessionText`] 会把那个结构撑爆。
+#[derive(Clone, Debug, Default)]
+pub struct BoardAdminText {
+    /// 开版：标题。
+    pub new_title: String,
+    /// 开版：问名称。
+    pub new_name: String,
+    /// 开版：名称不合法。
+    pub new_bad_name: String,
+    /// 开版：同名已存在。
+    pub new_exists: String,
+    /// 开版：问中文名。
+    pub new_cn: String,
+    /// 开版：问分类。
+    pub new_kind: String,
+    /// 开版：问旧文上限。
+    pub new_limit: String,
+    /// 开版：问匿名。
+    pub new_anon: String,
+    /// 开版：建好了（`{board}`）。
+    pub new_done: String,
+    /// 改版：标题。
+    pub edit_title: String,
+    /// 改版：问名称。
+    pub edit_prompt: String,
+    /// 改版：没这个版。
+    pub edit_missing: String,
+    /// 改版：现况（`{name}`/`{title}`/`{kind}`/`{limit}`/`{anon}`）。
+    pub edit_now: String,
+    /// 改版：问新名称。
+    pub edit_new_name: String,
+    /// 改版：问新中文名。
+    pub edit_new_title: String,
+    /// 改版：问新分类。
+    pub edit_new_kind: String,
+    /// 改版：问新上限。
+    pub edit_new_limit: String,
+    /// 改版：问新匿名。
+    pub edit_new_anon: String,
+    /// 改版：确认。
+    pub edit_confirm: String,
+    /// 改版：改完了。
+    pub edit_done: String,
+    /// 删版：标题。
+    pub del_title: String,
+    /// 删版：问名称。
+    pub del_prompt: String,
+    /// 删版：没这个版。
+    pub del_missing: String,
+    /// 删版：确认（`{board}`）。
+    pub del_confirm: String,
+    /// 删版：删完了。
+    pub del_done: String,
+    /// 取消。
+    pub cancelled: String,
+    /// 显示用的「是」。
+    pub yes: String,
+    /// 显示用的「否」。
+    pub no: String,
 }
 
 /// 站点身份信息（发信头里的 `MY_BBS_NAME` / `MY_BBS_DOMAIN`）。
@@ -5521,9 +5625,300 @@ where
             b"6" => {
                 set_systempasswd_prompt(conn, site, text, user).await?;
             }
+            b"7" => {
+                create_board_prompt(conn, site, text, user).await?;
+            }
+            b"8" => {
+                edit_board_prompt(conn, site, text, user).await?;
+            }
+            b"9" => {
+                delete_board_prompt(conn, site, text, user).await?;
+            }
             _ => {}
         }
     }
+}
+
+// ---------------- 版务：开版 / 改版 / 删版 ----------------
+
+/// 读一行并 trim 掉首尾空白；EOF 返回 `None`。
+async fn read_answer<S>(conn: &mut Conn<S>) -> io::Result<Option<String>>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    Ok(conn
+        .read_line(true)
+        .await?
+        .map(|line| String::from_utf8_lossy(&trim(&line)).into_owned()))
+}
+
+/// 一屏一问：`lines` 是上面几行正文，`prompt` 是最后一行问题。
+async fn ask_screen<S>(conn: &mut Conn<S>, lines: &[String], prompt: &str) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let mut screen = lines.to_vec();
+    screen.push(prompt.to_owned());
+    conn.draw(&screen).await
+}
+
+/// 画一屏再读一行：改版那种「一问接一问」用这个。
+async fn ask_option<S>(
+    conn: &mut Conn<S>,
+    head: &[String],
+    prompt: &str,
+) -> io::Result<Option<String>>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    ask_screen(conn, head, prompt).await?;
+    read_answer(conn).await
+}
+
+/// 开版（`maintain.c:405 m_newbrd()`）。
+///
+/// 只问 Ryst 真正落值的五栏（名称/中文名/分类/旧文上限/匿名），
+/// 其余开关见 [`crate::board_admin`] 的模块文档。
+async fn create_board_prompt<S>(
+    conn: &mut Conn<S>,
+    site: &Site,
+    text: &SessionText,
+    user: &SessionUser,
+) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let b = &text.brd;
+    let head = vec![b.new_title.clone(), String::new()];
+    let chosen;
+    loop {
+        ask_screen(conn, &head, &b.new_name).await?;
+        let Some(name) = read_answer(conn).await? else {
+            return Ok(());
+        };
+        if name.is_empty() {
+            return Ok(());
+        }
+        if !crate::board_admin::valid_brdname(name.as_bytes()) {
+            conn.draw(std::slice::from_ref(&b.new_bad_name)).await?;
+            let _ = conn.read_byte().await?;
+            continue;
+        }
+        if site
+            .boards()
+            .unwrap_or_default()
+            .iter()
+            .any(|board| board.name() == name.as_bytes())
+        {
+            conn.draw(std::slice::from_ref(&b.new_exists)).await?;
+            let _ = conn.read_byte().await?;
+            continue;
+        }
+        chosen = name;
+        break;
+    }
+    // 中文名空着就是放弃（原版 `title[0] == '\0'` → `return -1`）。
+    ask_screen(conn, &head, &b.new_cn).await?;
+    let Some(title) = read_answer(conn).await? else {
+        return Ok(());
+    };
+    if title.is_empty() {
+        conn.draw(std::slice::from_ref(&b.cancelled)).await?;
+        let _ = conn.read_byte().await?;
+        return Ok(());
+    }
+    ask_screen(conn, &head, &b.new_kind).await?;
+    let kind_line = read_answer(conn).await?.unwrap_or_default();
+    let kind = kind_line
+        .chars()
+        .next()
+        .filter(char::is_ascii_graphic)
+        .unwrap_or('b');
+    ask_screen(conn, &head, &b.new_limit).await?;
+    let limit_line = read_answer(conn).await?.unwrap_or_default();
+    let limit = limit_line
+        .parse::<u32>()
+        .ok()
+        .map_or(0, |value| u8::try_from(value / 100).unwrap_or(u8::MAX));
+    ask_screen(conn, &head, &b.new_anon).await?;
+    let anon_line = read_answer(conn).await?.unwrap_or_default();
+    let anonymous = anon_line.starts_with(['y', 'Y']);
+
+    let message = match crate::board_admin::create(
+        site.root(),
+        &crate::board_admin::NewBoard {
+            name: &chosen,
+            title: &crate::board_admin::gbk_fit(&title, 23),
+            kind,
+            limit,
+            anonymous,
+        },
+    ) {
+        Ok(()) => text.fill(&b.new_done, &[("board", &chosen)]),
+        Err(crate::board_admin::BoardAdminError::BadName) => b.new_bad_name.clone(),
+        Err(crate::board_admin::BoardAdminError::Exists) => b.new_exists.clone(),
+        Err(error) => text.fill(&text.site_error, &[("error", &error.to_string())]),
+    };
+    conn.draw(&[message]).await?;
+    let _ = conn.read_byte().await?;
+    let _ = user;
+    Ok(())
+}
+
+/// 改版（`maintain.c:624 m_editbrd()`）。回车＝这一栏不改。
+async fn edit_board_prompt<S>(
+    conn: &mut Conn<S>,
+    site: &Site,
+    text: &SessionText,
+    user: &SessionUser,
+) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let b = &text.brd;
+    let mut head = vec![b.edit_title.clone(), String::new()];
+    ask_screen(conn, &head, &b.edit_prompt).await?;
+    let Some(name) = read_answer(conn).await? else {
+        return Ok(());
+    };
+    if name.is_empty() {
+        return Ok(());
+    }
+    let Some(header) = site
+        .boards()
+        .unwrap_or_default()
+        .into_iter()
+        .find(|board| board.name() == name.as_bytes())
+    else {
+        conn.draw(std::slice::from_ref(&b.edit_missing)).await?;
+        let _ = conn.read_byte().await?;
+        return Ok(());
+    };
+    let title_now = ryst_board::decode_gbk(header.title_bytes());
+    let anon_now = if header.flag & crate::board_admin::flags::ANONY != 0 {
+        b.yes.clone()
+    } else {
+        b.no.clone()
+    };
+    let limit_now = header
+        .post_limit()
+        .map_or_else(|| "0".to_owned(), |v| v.to_string());
+    head = vec![
+        b.edit_title.clone(),
+        String::new(),
+        text.fill(
+            &b.edit_now,
+            &[
+                ("name", &name),
+                ("title", &title_now),
+                ("kind", &header.kind().to_string()),
+                ("limit", &limit_now),
+                ("anon", &anon_now),
+            ],
+        ),
+        String::new(),
+    ];
+
+    let Some(new_name) = ask_option(conn, &head, &b.edit_new_name).await? else {
+        return Ok(());
+    };
+    let Some(new_title) = ask_option(conn, &head, &b.edit_new_title).await? else {
+        return Ok(());
+    };
+    let Some(new_kind) = ask_option(conn, &head, &b.edit_new_kind).await? else {
+        return Ok(());
+    };
+    let Some(new_limit) = ask_option(conn, &head, &b.edit_new_limit).await? else {
+        return Ok(());
+    };
+    let Some(new_anon) = ask_option(conn, &head, &b.edit_new_anon).await? else {
+        return Ok(());
+    };
+    ask_screen(conn, &head, &b.edit_confirm).await?;
+    let Some(answer) = read_answer(conn).await? else {
+        return Ok(());
+    };
+    if !answer.starts_with(['y', 'Y']) {
+        conn.draw(std::slice::from_ref(&b.cancelled)).await?;
+        let _ = conn.read_byte().await?;
+        return Ok(());
+    }
+    let title_bytes = (!new_title.is_empty()).then(|| crate::board_admin::gbk_fit(&new_title, 23));
+    let edit = crate::board_admin::EditBoard {
+        name: (!new_name.is_empty()).then_some(new_name.as_str()),
+        title: title_bytes.as_deref(),
+        kind: new_kind.chars().next().filter(char::is_ascii_graphic),
+        limit: new_limit
+            .parse::<u32>()
+            .ok()
+            .map(|value| u8::try_from(value / 100).unwrap_or(u8::MAX)),
+        anonymous: match new_anon.chars().next() {
+            Some('y' | 'Y') => Some(true),
+            Some('n' | 'N') => Some(false),
+            _ => None,
+        },
+    };
+    let message = match crate::board_admin::edit(site.root(), &name, &edit) {
+        Ok(()) => b.edit_done.clone(),
+        Err(crate::board_admin::BoardAdminError::BadName) => b.new_bad_name.clone(),
+        Err(crate::board_admin::BoardAdminError::Exists) => b.new_exists.clone(),
+        Err(crate::board_admin::BoardAdminError::NotFound) => b.edit_missing.clone(),
+        Err(error) => text.fill(&text.site_error, &[("error", &error.to_string())]),
+    };
+    conn.draw(&[message]).await?;
+    let _ = conn.read_byte().await?;
+    let _ = user;
+    Ok(())
+}
+
+/// 删版（`delete.c:28 d_board()`）。文章随目录一起消失，所以要一句确认。
+async fn delete_board_prompt<S>(
+    conn: &mut Conn<S>,
+    site: &Site,
+    text: &SessionText,
+    user: &SessionUser,
+) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let b = &text.brd;
+    let head = vec![b.del_title.clone(), String::new()];
+    ask_screen(conn, &head, &b.del_prompt).await?;
+    let Some(name) = read_answer(conn).await? else {
+        return Ok(());
+    };
+    if name.is_empty() {
+        return Ok(());
+    }
+    let exists = site
+        .boards()
+        .unwrap_or_default()
+        .iter()
+        .any(|board| board.name() == name.as_bytes());
+    if !exists {
+        conn.draw(std::slice::from_ref(&b.del_missing)).await?;
+        let _ = conn.read_byte().await?;
+        return Ok(());
+    }
+    let confirm = text.fill(&b.del_confirm, &[("board", &name)]);
+    conn.draw(&[b.del_title.clone(), String::new(), confirm])
+        .await?;
+    let Some(answer) = read_answer(conn).await? else {
+        return Ok(());
+    };
+    if !answer.starts_with(['y', 'Y']) {
+        conn.draw(std::slice::from_ref(&b.cancelled)).await?;
+        let _ = conn.read_byte().await?;
+        return Ok(());
+    }
+    let message = match crate::board_admin::delete(site.root(), &name, &user.userid) {
+        Ok(()) => b.del_done.clone(),
+        Err(crate::board_admin::BoardAdminError::NotFound) => b.del_missing.clone(),
+        Err(error) => text.fill(&text.site_error, &[("error", &error.to_string())]),
+    };
+    conn.draw(&[message]).await?;
+    let _ = conn.read_byte().await?;
+    Ok(())
 }
 
 /// 删账号（`delete.c:219 d_user()`）。

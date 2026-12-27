@@ -259,7 +259,38 @@ admin-menu-body = (1) 更改使用者权限（封禁／解封）
     (4) 审核注册（新号转正）
     (5) 删除使用者帐号
     (6) 设置站务密码（etc/.syspasswd）
-admin-menu-hint = 1/2/3/4/5/6 选择  q 返回
+    (7) 开启新讨论区
+    (8) 修改讨论区资讯
+    (9) 删除讨论区
+admin-menu-hint = 1/2/3/4/5/6/7/8/9 选择  q 返回
+brdnew-title = 开启新讨论区
+brdnew-name = ◆ 讨论区名称（英文/数字/下划线）: 
+brdnew-bad-name = 不合法名称：只能用字母、数字、下划线（≤23 字节）。
+brdnew-exists = 错误：这个讨论区已经存在。
+brdnew-cn = ◆ 讨论区中文名: 
+brdnew-kind = ◆ 讨论区分类（4 字以内，回车默认 b）: 
+brdnew-limit = ◆ 3 天旧文章数上限（0 则默认 3000）: 
+brdnew-anon = ◆ 是否匿名版 (Y/N) [N]: 
+brdnew-done = 新讨论区「{ $board }」已建立。
+brdedit-title = 修改讨论区资讯
+brdedit-prompt = 输入讨论区名称: 
+brdedit-missing = 错误的讨论区名称。
+brdedit-now = 现在：名称 { $name }／中文名 { $title }／分类 { $kind }／上限 { $limit }／匿名 { $anon }
+brdedit-new-name = ◆ 新讨论区名称（回车不改）: 
+brdedit-new-title = ◆ 新讨论区中文名（回车不改）: 
+brdedit-new-kind = ◆ 新分类（回车不改）: 
+brdedit-new-limit = ◆ 新上限（回车不改）: 
+brdedit-new-anon = ◆ 匿名版 (Y/N/回车不改): 
+brdedit-confirm = ◆ 确定要更改吗? (Y/N) [N]: 
+brdedit-done = 讨论区已更新。
+brddel-title = 删除讨论区
+brddel-prompt = 请输入讨论区: 
+brddel-missing = 不正确的讨论区。
+brddel-confirm = 你确定要删除讨论区「{ $board }」吗？文章会一起删除。(Yes, or No) [N]
+brddel-done = 本讨论区已经删除。
+brd-cancelled = 取消操作。
+brd-yes = 是
+brd-no = 否
 deluser-title = 删除使用者帐号
 deluser-prompt = 请输入欲删除的使用者代号: 
 deluser-confirm = 真的要删除使用者「{ $user }」吗？(Yes, or No) [N]

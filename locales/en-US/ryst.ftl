@@ -260,7 +260,38 @@ admin-menu-body = (1) Change a user's permissions (deny / restore)
     (4) Approve pending registrations
     (5) Delete a user account
     (6) Set the system password (etc/.syspasswd)
-admin-menu-hint = 1/2/3/4/5/6 to choose, q to go back
+    (7) Create a new board
+    (8) Edit a board
+    (9) Delete a board
+admin-menu-hint = 1/2/3/4/5/6/7/8/9 to choose, q to go back
+brdnew-title = Create a new board
+brdnew-name = Board name (letters/digits/underscore): 
+brdnew-bad-name = Illegal name: letters, digits and underscore only (<= 23 bytes).
+brdnew-exists = Error: that board already exists.
+brdnew-cn = Board title: 
+brdnew-kind = Board kind (<= 4 chars, Enter for b): 
+brdnew-limit = 3-day article cap (0 uses the site default 3000): 
+brdnew-anon = Anonymous board (Y/N) [N]: 
+brdnew-done = Board "{ $board }" created.
+brdedit-title = Edit a board
+brdedit-prompt = Board name: 
+brdedit-missing = No such board.
+brdedit-now = Now: name { $name } / title { $title } / kind { $kind } / cap { $limit } / anonymous { $anon }
+brdedit-new-name = New board name (Enter keeps it): 
+brdedit-new-title = New board title (Enter keeps it): 
+brdedit-new-kind = New kind (Enter keeps it): 
+brdedit-new-limit = New cap (Enter keeps it): 
+brdedit-new-anon = Anonymous (Y/N/Enter keeps): 
+brdedit-confirm = Apply these changes? (Y/N) [N]: 
+brdedit-done = Board updated.
+brddel-title = Delete a board
+brddel-prompt = Board to delete: 
+brddel-missing = No such board.
+brddel-confirm = Really delete board "{ $board }"? Its articles go with it. (Yes, or No) [N]
+brddel-done = The board has been deleted.
+brd-cancelled = Cancelled.
+brd-yes = yes
+brd-no = no
 deluser-title = Delete a user account
 deluser-prompt = User id to delete: 
 deluser-confirm = Really delete user "{ $user }"? (Yes, or No) [N]

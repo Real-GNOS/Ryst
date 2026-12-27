@@ -248,7 +248,14 @@ M2 刻意顺延（写进未做项，不是遗漏）：编辑器区块选择/剪�
       删账号按 `.PASSWDS` 槽位语义整条清零、长度不变、家目录保留、踢下线；
       上游这两个函数其实都是坏的（`kickoutuserec()` 全仓无定义、`mcuZero()` 只清游戏币），
       本轮把死代码的真相写进 `docs/records/account-admin.md`；站务菜单 `5`/`6`
-- [ ] 开版/改版/删版（`maintain.c` 的 `m_newbrd`/`m_editbrd`）
+- [x] **开版/改版/删版**（`maintain.c:405 m_newbrd` / `:624 m_editbrd` / `delete.c:28 d_board`）：
+      `valid_brdname()` 逐字照抄（ASCII 字母数字下划线、≤23 字节）；开版建
+      `boards/<名>` + `vote/<名>` + 空 `.DIR` 并追加 `.BOARDS` 记录；改版 `None` 字段不动、
+      改名把两个目录一起 rename；删版 `remove_dir_all` 两个目录后写墓碑
+      （`filename` 清零、`title = " << '<名>'被 <user> 删除 >>"`、`level = PERM_SYSOP`，
+      照 `delete.c:105-110`）；字段只落 filename/title/type/limitchar/ANONY，
+      分区树/俱乐部/转信/1984/政治位保留原值不臆造；站务菜单 `7`/`8`/`9`
+      ——`docs/records/board-admin.md`
 - [ ] 站内游戏 `killer.c`（**不是封禁**，是"杀人游戏"；`station.c` 是 `bbschatd`，已由 `ryst servchat` 覆盖）
 - [ ] `ryst-ssh`：`russh` 接入，与 telnet 共用会话层
 - [ ] `ryst-http`：`axum` 只读 Web（版面列表、文章阅读）

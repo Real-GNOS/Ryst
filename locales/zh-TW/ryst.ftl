@@ -258,7 +258,38 @@ admin-menu-body = (1) 更改使用者權限（封禁／解封）
     (4) 審核註冊（新號轉正）
     (5) 刪除使用者帳號
     (6) 設定站務密碼（etc/.syspasswd）
-admin-menu-hint = 1/2/3/4/5/6 選擇  q 返回
+    (7) 開啟新討論區
+    (8) 修改討論區資訊
+    (9) 刪除討論區
+admin-menu-hint = 1/2/3/4/5/6/7/8/9 選擇  q 返回
+brdnew-title = 開啟新討論區
+brdnew-name = ◆ 討論區名稱（英文/數字/底線）: 
+brdnew-bad-name = 不合法名稱：只能用字母、數字、底線（≤23 位元組）。
+brdnew-exists = 錯誤：這個討論區已經存在。
+brdnew-cn = ◆ 討論區中文名: 
+brdnew-kind = ◆ 討論區分類（4 字以內，Enter 預設 b）: 
+brdnew-limit = ◆ 3 天舊文章數上限（0 則預設 3000）: 
+brdnew-anon = ◆ 是否匿名版 (Y/N) [N]: 
+brdnew-done = 新討論區「{ $board }」已建立。
+brdedit-title = 修改討論區資訊
+brdedit-prompt = 輸入討論區名稱: 
+brdedit-missing = 錯誤的討論區名稱。
+brdedit-now = 現在：名稱 { $name }／中文名 { $title }／分類 { $kind }／上限 { $limit }／匿名 { $anon }
+brdedit-new-name = ◆ 新討論區名稱（Enter 不改）: 
+brdedit-new-title = ◆ 新討論區中文名（Enter 不改）: 
+brdedit-new-kind = ◆ 新分類（Enter 不改）: 
+brdedit-new-limit = ◆ 新上限（Enter 不改）: 
+brdedit-new-anon = ◆ 匿名版 (Y/N/Enter 不改): 
+brdedit-confirm = ◆ 確定要更改嗎? (Y/N) [N]: 
+brdedit-done = 討論區已更新。
+brddel-title = 刪除討論區
+brddel-prompt = 請輸入討論區: 
+brddel-missing = 不正確的討論區。
+brddel-confirm = 你確定要刪除討論區「{ $board }」嗎？文章會一起刪除。(Yes, or No) [N]
+brddel-done = 本討論區已經刪除。
+brd-cancelled = 取消操作。
+brd-yes = 是
+brd-no = 否
 deluser-title = 刪除使用者帳號
 deluser-prompt = 請輸入欲刪除的使用者代號: 
 deluser-confirm = 真的要刪除使用者「{ $user }」嗎？(Yes, or No) [N]
