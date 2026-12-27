@@ -39,6 +39,23 @@ Ryst 固定键位，菜单文本也不读菜单文件——这是与上游的**�
 
 第 (5) 项容易被写成 `PERM_XEMPT`（`0o400`，那是"豁免强制阅读"），别混。
 
+## 审核注册（`maintain.c` 的 `scanreg`）
+
+站务菜单第 `4` 项。列出所有 `PERM_LOGINOK` 未置位的非空账号（注册后只有 `PERM_BASIC` 的那批），
+逐条显示 `代号（昵称）注册于 YYYY-MM-DD HH:MM`：
+
+| 按键 | 动作 | 磁盘 |
+| --- | --- | --- |
+| 回车 / `Y` | 转正 | `userlevel \|= PERM_DEFAULT`（`0o37`） |
+| `n` | 跳过 | 不动 |
+| `d` | 拒绝 | `userlevel &= !PERM_DEFAULT`（连 `PERM_BASIC` 一起清） |
+
+**只加 `PERM_LOGINOK` 是错的**：`0o20` 里没有 `PERM_POST`，转正了照样发不了帖。
+原版接受分支是 `urec.userlevel |= PERM_DEFAULT`（`maintain.c`，注释 `// by ylsdd`）。
+
+另一个容易搞错的点：`src/xyz.c:1343 s_checkid()` **不是**审核注册，它是「调查某个 ID 的发文情况」，
+`finddf()` 统计后把报告寄给自己。详见 `docs/records/register.md`。
+
 ## 与上游的其余偏差
 
 1. **不进 `check_systempasswd()`**：原版改权限前要站务密码。Ryst 的站务密码还没做，

@@ -258,6 +258,16 @@ pub struct SessionText {
     pub vote_title: String,
     /// 投票箱列表提示行。
     pub vote_hint: String,
+    /// 审核注册的标题。
+    pub admin_check_title: String,
+    /// 一条待审核账号：代号 / 昵称 / 注册时间。
+    pub admin_check_line: String,
+    /// 审核问句。
+    pub admin_check_ask: String,
+    /// 没有待审核的。
+    pub admin_check_none: String,
+    /// 审核完了。
+    pub admin_check_done: String,
     /// 排序方式：按代号。
     pub sort_id: String,
     /// 排序方式：按来源。
@@ -603,6 +613,18 @@ impl SessionText {
             vote_none: i18n.text("vote-none", None),
             vote_title: i18n.text("vote-title", None),
             vote_hint: i18n.text("vote-hint", None),
+            admin_check_title: i18n.text("admin-check-title", None),
+            admin_check_line: i18n.text(
+                "admin-check-line",
+                Some(&args(&[
+                    ("user", "{user}"),
+                    ("nick", "{nick}"),
+                    ("date", "{date}"),
+                ])),
+            ),
+            admin_check_ask: i18n.text("admin-check-ask", None),
+            admin_check_none: i18n.text("admin-check-none", None),
+            admin_check_done: i18n.text("admin-check-done", Some(&placeholder("count"))),
             sort_id: i18n.text("sort-id", None),
             sort_ip: i18n.text("sort-ip", None),
             sort_mode: i18n.text("sort-mode", None),
@@ -761,6 +783,8 @@ pub(crate) struct Conn<S> {
     pub(crate) cols: usize,
     pub(crate) rows: usize,
     eof: bool,
+    /// 上一个字节是 `\r`，下一个若是 `\n`/`\0` 就吞掉（telnet NVT 的 CR LF / CR NUL）。
+    pending_cr: bool,
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
@@ -772,6 +796,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
             cols: ryst_tui::COLS,
             rows: ryst_tui::ROWS,
             eof: false,
+            pending_cr: false,
         }
     }
 
@@ -807,12 +832,29 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
     }
 
     pub(crate) async fn read_byte(&mut self) -> io::Result<Option<u8>> {
-        while self.queue.is_empty() {
-            if !self.pump().await? {
-                return Ok(None);
+        loop {
+            while self.queue.is_empty() {
+                if !self.pump().await? {
+                    return Ok(None);
+                }
             }
+            let byte = self.queue.remove(0);
+            // telnet 的 NVT 规定回车是 `CR LF` 或 `CR NUL`，而真实客户端（netkit
+            // telnet）在行模式下就是发 `\r\n`。`\r` 已经被行模式当行尾消费掉了，
+            // 后面那个 `\n` 必须在这里吞掉：留着它，下一次读取会立刻得到一个空行，
+            // 表现为「一屏还没看清就自己翻页」「刚输完代号就被判不合法」——
+            // 实测 telnet 注册时就是这样连吃三次非法代号的。
+            if self.pending_cr {
+                self.pending_cr = false;
+                if byte == b'\n' || byte == 0 {
+                    continue;
+                }
+            }
+            if byte == b'\r' {
+                self.pending_cr = true;
+            }
+            return Ok(Some(byte));
         }
-        Ok(Some(self.queue.remove(0)))
     }
 
     /// 吃掉行尾 `\r` 后面那个 `\n`（telnet 的 CR LF）或 `\0`（CR NUL）。
@@ -1152,6 +1194,9 @@ async fn register_flow<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
+    // `register.c` 第一件事是 `ansimore("etc/register")`：注册须知。缺文件就跳过。
+    crate::welcome::show_file(conn, &site.root().join("etc").join("register"), text).await?;
+
     // 任何一步失败都回到"代号："重来，而不是把用户踢回登录屏——实测被踢一次
     // 就得多按一次 `new`，很烦。
     loop {
@@ -1211,7 +1256,9 @@ where
                     userid: userid.clone(),
                     nick: nick.clone(),
                     guest: false,
-                    userlevel: crate::register::PERM_DEFAULT | crate::register::PERM_LOGINOK,
+                    // 只有 `PERM_BASIC`：能进站看，不能发帖/发信/聊天，
+                    // 站长在站务菜单里审核后才有 `PERM_LOGINOK`（原版 `s_checkid`）。
+                    userlevel: crate::register::PERM_NEW_USER,
                     level: ryst_admin::ExpLevel::Newbie,
                 }));
             }
@@ -3992,9 +4039,110 @@ where
             b"3" => {
                 wall(conn, text, talks).await?;
             }
+            b"4" => {
+                scan_registrations(conn, site, text).await?;
+            }
             _ => {}
         }
     }
+}
+
+/// 审核注册（`maintain.c` 的 `scanreg`）。
+///
+/// 原版是一条条弹注册单，`Y` 接受（给 `PERM_LOGINOK`）、`D` 拒绝（清掉权限位）。
+/// Ryst 的新号注册时只有 `PERM_BASIC`，所以这里是**唯一**能把人放成正式站友的地方
+/// （另一条路是 `x_denylevel` 的 (2)/(B)，那是手改单个账号）。
+async fn scan_registrations<S>(
+    conn: &mut Conn<S>,
+    site: &Site,
+    text: &SessionText,
+) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let path = site.root().join(".PASSWDS");
+    let Ok(mut file) = PasswdFile::open(&path) else {
+        conn.draw(std::slice::from_ref(&text.admin_level_failed))
+            .await?;
+        let _ = conn.read_byte().await?;
+        return Ok(());
+    };
+    // 待审核 = 没有 `PERM_LOGINOK`，且不是空记录。
+    let pending: Vec<usize> = (0..file.len())
+        .filter(|index| {
+            file.get(*index).is_ok_and(|rec| {
+                !rec.userid.is_empty() && rec.userlevel & ryst_admin::PERM_LOGINOK == 0
+            })
+        })
+        .collect();
+    if pending.is_empty() {
+        conn.draw(std::slice::from_ref(&text.admin_check_none))
+            .await?;
+        let _ = conn.read_byte().await?;
+        return Ok(());
+    }
+    let mut accepted = 0usize;
+    let mut changed = false;
+    for index in pending {
+        let Ok(rec) = file.get(index) else { continue };
+        let userid = String::from_utf8_lossy(rec.userid.as_bytes()).into_owned();
+        let nick = ryst_board::decode_gbk(rec.username.as_bytes());
+        let registered = time::OffsetDateTime::from_unix_timestamp(rec.firstlogin)
+            .map(|ts| {
+                format!(
+                    "{}-{:02}-{:02} {:02}:{:02}",
+                    ts.year(),
+                    u8::from(ts.month()),
+                    ts.day(),
+                    ts.hour(),
+                    ts.minute()
+                )
+            })
+            .unwrap_or_else(|_| "?".to_owned());
+        let mut screen = vec![text.admin_check_title.clone(), String::new()];
+        screen.push(text.fill(
+            &text.admin_check_line,
+            &[("user", &userid), ("nick", &nick), ("date", &registered)],
+        ));
+        screen.push(String::new());
+        screen.push(text.admin_check_ask.clone());
+        conn.draw(&screen).await?;
+        let Some(line) = conn.read_line(true).await? else {
+            return Ok(());
+        };
+        conn.write_str("\r\n").await?;
+        let answer = String::from_utf8_lossy(&trim(&line)).to_ascii_lowercase();
+        let mut rec = rec;
+        match answer.as_str() {
+            // 空回车也当"接受"（原版默认 S＝跳过，Ryst 默认接受，少按一次键）。
+            // 原版 `maintain.c` 接受分支：`urec.userlevel |= PERM_DEFAULT`（`// by ylsdd`），
+            // 也就是一次给齐 `BASIC|CHAT|PAGE|POST|LOGINOK`。只加 `PERM_LOGINOK` 的话
+            // 新号依然 `can_post() == false`，转了正还是发不了帖。
+            "y" | "" => {
+                rec.userlevel |= crate::register::PERM_DEFAULT;
+                accepted += 1;
+                changed = true;
+            }
+            // 拒绝分支：`urec.userlevel &= ~PERM_DEFAULT`（连 `PERM_BASIC` 一起清，
+            // 人就彻底进不来了）。
+            "d" => {
+                rec.userlevel &= !crate::register::PERM_DEFAULT;
+                changed = true;
+            }
+            _ => {}
+        }
+        let _ = file.set(index, &rec);
+    }
+    if changed && file.save().is_err() {
+        conn.draw(std::slice::from_ref(&text.admin_level_failed))
+            .await?;
+        let _ = conn.read_byte().await?;
+        return Ok(());
+    }
+    let message = text.fill(&text.admin_check_done, &[("count", &accepted.to_string())]);
+    conn.draw(&[message]).await?;
+    let _ = conn.read_byte().await?;
+    Ok(())
 }
 
 /// 改某个使用者的权限（`xyz.c` 的 `x_denylevel()`）。

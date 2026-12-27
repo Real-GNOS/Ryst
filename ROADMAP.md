@@ -155,9 +155,15 @@ M2 刻意顺延（写进未做项，不是遗漏）：编辑器区块选择/剪�
         `tools/perm_probe.c` 实测、`tests/perms.rs` 逐值钉死（见 `docs/records/perms.md`）
   - [x] 版主判定 `board_master_of()`：`.BOARDS` 的 `bm[16][13]`，空槽不判主、字节比较
   - [x] 接线：读帖页 `d` 允许本版版主/站长删别人的帖（进 `.DELETED`，作者自删仍进 `.JUNK`）
-  - [x] **注册系统** `ryst-server::register`：`new` → 代号 / 口令两遍 / 昵称，
+  - [x] **注册系统** `ryst-server::register`：`new` → 注册须知（`etc/register`）/ 代号 / 口令两遍 / 昵称，
         `.PASSWDS.lock` 独占锁内重读→查重（大小写不敏感）→`resize` 重建→`set`→`save`；
-        新记录 `PERM_DEFAULT|PERM_LOGINOK`、MD5+salt；失败回「代号」重来而不是踢回登录屏
+        新记录**只有** `PERM_BASIC`（`register.c`）、`flags[0]=PAGER_FLAG|BRDSORT_FLAG2`、
+        `userdefine=~DEF_NOLOGINSEND`、MD5+salt、建 `home/<大写首字母>/<userid>`；
+        `is_bad_id`（`etc/badname0` 整名 + `etc/badname` 子串，大小写不敏感）——
+        `docs/records/register.md`
+  - [x] **审核注册**（`maintain.c` 的 `scanreg`）：站务菜单 `4` 逐条弹新号，`Y` 给
+        `PERM_DEFAULT`（原来只加 `PERM_LOGINOK` 是错的，`PERM_POST` 不在里面，转了正也发不了帖）、
+        `d` 清 `PERM_DEFAULT`；新号不发帖是设计而不是 bug（`s_checkid` 其实是「调查 ID 发文」，不是审核）
   - [x] **登录屏与进站画面**：banner 一屏画完直接问代号（去掉「按任意键」吞首字符的老毛病），
         `Conn::draw` 末行不带换行（否则真终端滚屏顶掉 banner 首行）；
         登录后自动 `<bbshome>/Welcome2`，`W` 键 → `(1)特殊进站公布栏 (2)本站进站画面`（同 `bbs.c`）
@@ -170,7 +176,7 @@ M2 刻意顺延（写进未做项，不是遗漏）：编辑器区块选择/剪�
         `/` `?` 查找（A/B/C）、`o`/`d` 加删好友（`addtooverride`/`deleteoverride`）、
         `k` 踢人（`PERM_SYSOP`，被踢会话在 200ms 轮询里自己发现并收尾）；
         选中行只在第 0 列画 `>`，版式其余 78 列不动（`docs/tui-style.md` §13）
-  - [x] 站务菜单（`comm_lists.c` 的 `sysconf_cmdlist` + `xyz.c`）、封禁（`delete.c` 的 `kick_user` + `x_denylevel`）、全站广播（`wall`）——`docs/admin.md`
+  - [x] 站务菜单（`comm_lists.c` 的 `sysconf_cmdlist` + `xyz.c`）、封禁（`delete.c` 的 `kick_user` + `x_denylevel`）、全站广播（`wall`）、审核注册——`docs/admin.md`
 - [x] 投票落盘格式（`vote.h` 三个结构，`tools/vote_probe.c` 实测偏移）+ 投票箱列表（`v`，`voteexp()`/`printvote()` 版式）——`docs/records/vote.md`
 - [ ] 投票本身：`user_vote()`（单选/多选/是-否/数值/连署）+ `m_vote()` 开票 + `x_results()`/`mk_result()` 结果
 - [ ] 站务密码（`check_systempasswd`）、删账号（`d_user`）、开版/改版/删版

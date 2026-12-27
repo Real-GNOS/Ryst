@@ -176,7 +176,7 @@ reg-password2 = 再输一次口令：
 reg-nick = 昵称：
 reg-bad-userid = 代号不合法：首字符字母，其余字母或数字，3-12 位。按任意键重来
 reg-mismatch = 两次口令不一致。按任意键重来
-reg-ok = 注册成功，欢迎 { $user }。按任意键进站
+reg-ok = 注册成功，欢迎 { $user }。新号要等站长审核后才能发帖。按任意键进站
 reg-failed = 注册失败：{ $error }。按任意键重来
 post-denied = 你没有发帖权限。按任意键继续
 post-board-full = 本版文章已达上限（{ $count } 篇），没法再发。按任意键继续
@@ -255,7 +255,8 @@ admin-menu-title = 站务菜单
 admin-menu-body = (1) 更改使用者权限（封禁／解封）
     (2) 踢出站外
     (3) 全站广播
-admin-menu-hint = 1/2/3 选择  q 返回
+ (4) 审核注册（新号转正）
+admin-menu-hint = 1/2/3/4 选择  q 返回
 admin-user-prompt = 输入欲更改的使用者帐号: 
 admin-user-missing = 没有 { $user } 这个使用者。按任意键返回
 admin-level-title = 设定使用者「{ $user }」的基本权限
@@ -274,6 +275,11 @@ admin-kick-prompt = 输入要踢出站外的人:
 admin-kick-done = { $user } 已被请出本站。按任意键返回
 admin-kick-missing = { $user } 不在使用者列表上。按任意键返回
 admin-wall-prompt = 全站广播的内容: 
+admin-check-title = 审核注册
+admin-check-line = { $user }（{ $nick }）注册于 { $date }
+admin-check-ask = 接受这个账号？(Y) 接受 (n) 跳过 (d) 拒绝并清权限 [Y]: 
+admin-check-none = 没有待审核的注册。按任意键返回
+admin-check-done = 审核完毕：接受了 { $count } 个账号。按任意键返回
 admin-wall-done = 已广播：{ $text }。按任意键返回
 
 vote-none = 抱歉，目前并没有任何投票举行。按任意键返回

@@ -1598,6 +1598,66 @@ async fn non_master_still_denied() {
     client.expect("只能删除自己的文章").await;
 }
 
+/// 真 telnet（netkit/NVT 行模式）回车发的是 `CR LF`，不是单 `CR`。
+///
+/// 不吞掉 `CR` 后面那个 `LF`，它会在**下一次**读取时变成一个空行：登录时口令行拿到
+/// 空串、注册时刚输的代号被判不合法、一屏还没看清就自己翻页。旧测试全用 `\r`
+/// 结尾，所以这个 bug 一直没被抓住 —— 这几个用例改成真 telnet 的字节序列。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn crlf_input_from_real_telnet_does_not_desync() {
+    let dir = tempdir("crlf");
+    let bbshome = fixture(&dir, 0x5555_6666, false);
+    let (addr, listener) = start(&dir, bbshome).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut client = Client::connect(addr).await;
+    client.expect("测试站").await;
+    client.send("test\r\n").await;
+    client.expect("口令").await;
+    client.send("secret\r\n").await;
+    // 没吞掉 `LF` 的话，这里会先读到一个空串（= 游客），拿不到版面列表。
+    client.expect("版面列表").await;
+    client.expect("欢迎，test").await;
+}
+
+/// 同一条 CRLF 规则用在注册上：代号、两遍口令、昵称全是 `\r\n` 也要一次过。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn crlf_registration_completes_in_one_pass() {
+    let dir = tempdir("crlf-register");
+    let bbshome = fixture(&dir, 0x7777_8888, false);
+    let (addr, listener) = start(&dir, bbshome.clone()).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut client = Client::connect(addr).await;
+    client.expect("测试站").await;
+    client.send("new\r\n").await;
+    client.expect("注册新账号").await;
+    client.send("zoe\r\n").await;
+    client.expect("口令（至少 4 位）：").await;
+    client.send("zoepass1\r\n").await;
+    client.expect("再输一次口令：").await;
+    client.send("zoepass1\r\n").await;
+    client.expect("昵称：").await;
+    client.send("Zoey\r\n").await;
+    // 一次过：中间不能再冒出「代号不合法」。
+    client.expect("注册成功，欢迎 zoe").await;
+    assert!(
+        !client.seen.contains("代号不合法"),
+        "不该被判代号不合法：{}",
+        client.seen
+    );
+}
+
 // ---------------- 注册 / 进站画面 / 发帖权限 ----------------
 
 /// `new` 注册一个新账号，注册完直接进站，并且新账号真的能再登录一次。
@@ -1639,8 +1699,20 @@ async fn register_new_user_writes_passwds_and_can_log_in() {
     // 昵称是 GBK 字节，回读必须还原成原字（曾经被 `from_utf8_lossy` 毁成 U+FFFD，
     // 结果整条注册被判「昵称不合法」）。
     assert_eq!(ryst_board::decode_gbk(record.username.as_bytes()), "爱丽丝");
-    // `PERM_DEFAULT`（0o37）正好含 `PERM_POST` 与 `PERM_LOGINOK`，但**不含** `PERM_SYSOP`。
-    assert_eq!(record.userlevel, 0o37);
+    // 原版 `register.c`：`userlevel = PERM_BASIC`（只有 0o1），要站长审核才转正。
+    assert_eq!(record.userlevel, 0o1);
+    // `flags[0] = PAGER_FLAG | BRDSORT_FLAG2`（0x11）。
+    assert_eq!(record.flags[0], 0x11);
+    // `userdefine = 0xffffffff & ~DEF_NOLOGINSEND`（`0o10000000` 落 0x20_0000）。
+    assert_eq!(record.userdefine, 0xFFDF_FFFF);
+    // `firstlogin` 必须是真时间戳，`lastlogout = 0`。
+    assert!(record.firstlogin > 0);
+    assert_eq!(record.lastlogout, 0);
+    // `sethomepath()`：`home/<首字母大写>/<userid>`。
+    assert!(
+        bbshome.join("home").join("A").join("alice").is_dir(),
+        "注册要建 home/A/alice"
+    );
 
     // 第二个会话用刚注册的账号登录。
     let mut again = Client::connect(addr).await;
@@ -1648,6 +1720,97 @@ async fn register_new_user_writes_passwds_and_can_log_in() {
     again.login("alice", "pass1234").await;
     again.expect("欢迎，alice").await;
     again.expect("版面列表").await;
+}
+
+/// 新号只有 `PERM_BASIC`：能进站看，**不能发帖**；站长在站务菜单里审核（`4`）
+/// 之后才转正。这是 `register.c` + `maintain.c:scanreg` 的闭环。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn new_user_cannot_post_until_admin_approves() {
+    let dir = tempdir("register-approve");
+    let bbshome = fixture(&dir, 0x1234_5678, false);
+    // 站长要有 `PERM_SYSOP`（`PERM_ADMINMENU` 的一部分）才进得了站务菜单。
+    let mut passwd = PasswdFile::open(bbshome.join(".PASSWDS")).unwrap();
+    let index = passwd.find(b"test").unwrap();
+    let mut rec = passwd.get(index).unwrap();
+    rec.userlevel |= 0o004_0000 | 0o000_0020;
+    passwd.set(index, &rec).unwrap();
+    passwd.save().unwrap();
+    drop(passwd);
+    // 注册须知（`ansimore("etc/register")`）：注册前必须先看到并按键。
+    std::fs::create_dir_all(bbshome.join("etc")).unwrap();
+    // 须知是 GBK 编码的（`decode_gbk` 读），不能用 `b"…"` 字面量。
+    std::fs::write(
+        bbshome.join("etc").join("register"),
+        ryst_board::post::encode_gbk("注册须知：新号需站长审核。\n").unwrap(),
+    )
+    .unwrap();
+    let (addr, listener) = start(&dir, bbshome.clone()).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    // ① 注册：先看须知，再填三项。
+    let mut alice = Client::connect(addr).await;
+    alice.expect("测试站").await;
+    alice.send("new\r").await;
+    alice.expect("注册须知：新号需站长审核").await;
+    alice.send("\r").await;
+    alice.expect("注册新账号").await;
+    alice.send("alice\r").await;
+    alice.expect("口令").await;
+    alice.send("pass1234\r").await;
+    alice.expect("再输一次口令").await;
+    alice.send("pass1234\r").await;
+    alice.expect("昵称").await;
+    alice.send_gbk("爱丽丝").await;
+    alice.expect("注册成功，欢迎 alice").await;
+    alice.send("\r").await;
+    alice.expect("版面列表").await;
+
+    // ② 新号能看，但一发帖就被挡。
+    alice.send("1\r").await;
+    alice.expect("测试版").await;
+    alice.send("p").await;
+    alice.expect("你没有发帖权限").await;
+    alice.send("\r").await;
+    alice.expect("测试版").await;
+    drop(alice);
+
+    // ③ 站长审核。
+    let mut admin = Client::connect(addr).await;
+    admin.expect("测试站").await;
+    admin.login("test", "secret").await;
+    admin.expect("版面列表").await;
+    admin.send("A").await;
+    admin.expect("站务菜单").await;
+    admin.expect("(4) 审核注册").await;
+    admin.send("4\r").await;
+    admin.expect("审核注册").await;
+    admin.expect("alice").await;
+    admin.send("Y\r").await;
+    admin.expect("审核完毕：接受了 1 个账号").await;
+    admin.send("\r").await;
+    admin.expect("站务菜单").await;
+    admin.send("q").await;
+    admin.expect("版面列表").await;
+    drop(admin);
+
+    // ④ 转正后同一个账号就能发帖了。
+    let mut again = Client::connect(addr).await;
+    again.expect("测试站").await;
+    again.login("alice", "pass1234").await;
+    again.expect("版面列表").await;
+    again.send("1\r").await;
+    again.expect("测试版").await;
+    again.send("p").await;
+    again.expect("标题：").await;
+
+    let file = ryst_records::passwd::PasswdFile::open(bbshome.join(".PASSWDS")).unwrap();
+    let record = file.get(file.find(b"alice").unwrap()).unwrap();
+    assert_eq!(record.userlevel & 0o20, 0o20, "审核后必须置上 PERM_LOGINOK");
 }
 
 /// 重复代号要被挡，且不能把已有记录改坏。

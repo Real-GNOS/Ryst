@@ -175,7 +175,7 @@ reg-password2 = 再輸一次口令：
 reg-nick = 暱稱：
 reg-bad-userid = 代號不合法：首字元字母，其餘字母或數字，3-12 位。按任意鍵重來
 reg-mismatch = 兩次口令不一致。按任意鍵重來
-reg-ok = 註冊成功，歡迎 { $user }。按任意鍵進站
+reg-ok = 註冊成功，歡迎 { $user }。新號要等站長審核後才能發文。按任意鍵進站
 reg-failed = 註冊失敗：{ $error }。按任意鍵重來
 post-denied = 你沒有發文權限。按任意鍵繼續
 post-board-full = 本版文章已達上限（{ $count } 篇），沒法再發。按任意鍵繼續
@@ -254,7 +254,8 @@ admin-menu-title = 站務選單
 admin-menu-body = (1) 更改使用者權限（封禁／解封）
     (2) 踢出站外
     (3) 全站廣播
-admin-menu-hint = 1/2/3 選擇  q 返回
+ (4) 審核註冊（新號轉正）
+admin-menu-hint = 1/2/3/4 選擇  q 返回
 admin-user-prompt = 輸入欲更改的使用者帳號: 
 admin-user-missing = 沒有 { $user } 這個使用者。按任意鍵返回
 admin-level-title = 設定使用者「{ $user }」的基本權限
@@ -273,6 +274,11 @@ admin-kick-prompt = 輸入要踢出站外的人:
 admin-kick-done = { $user } 已被請出本站。按任意鍵返回
 admin-kick-missing = { $user } 不在使用者列表上。按任意鍵返回
 admin-wall-prompt = 全站廣播的內容: 
+admin-check-title = 審核註冊
+admin-check-line = { $user }（{ $nick }）註冊於 { $date }
+admin-check-ask = 接受這個帳號？(Y) 接受 (n) 跳過 (d) 拒絕並清權限 [Y]: 
+admin-check-none = 沒有待審核的註冊。按任意鍵返回
+admin-check-done = 審核完畢：接受了 { $count } 個帳號。按任意鍵返回
 admin-wall-done = 已廣播：{ $text }。按任意鍵返回
 
 vote-none = 抱歉，目前並沒有任何投票舉行。按任意鍵返回

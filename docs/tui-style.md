@@ -380,3 +380,30 @@ ESC[<r>;<c>H            ← 光标摆到「最后一个有内容的行」的末�
 
 `crates/ryst-server/tests/session.rs::last_frame` 在切帧前会剥掉 `ESC[<r>;<c>H`，
 因为版式黄金比的是可见文本，不含光标定位。
+
+## 15. 输入：`CR LF` 归一化（`Conn::read_byte`）
+
+真 telnet（netkit，NVT 行模式）按回车发的是 **`CR LF`** 两个字节，不是单个 `CR`。
+行模式读到 `CR` 就认为行结束，剩下那个 `LF` 必须在 `read_byte` 里**吞掉**：
+
+```rust
+// Conn::pending_cr
+if self.pending_cr {
+    self.pending_cr = false;
+    if byte == b'\n' || byte == 0 { continue; }   // CR LF / CR NUL
+}
+if byte == b'\r' { self.pending_cr = true; }
+```
+
+不吞的后果（真 telnet 实测踩到，全部已复现）：
+
+1. **口令行拿到空串**：登录时用户名吃掉 `CR`，残留的 `LF` 让口令行立刻返回空 → 永远登不上。
+2. **注册连吃三次非法代号**：`new` 的 `LF` 落进「代号」行 → 空代号 → 判不合法 →
+   用户接着打的第一个字母被「按任意键」吃掉 → 剩下的半截代号又非法。
+3. **一屏还没看清就自己翻页**：`ansimore` 的「按任意键」把 `LF` 当成了一次按键。
+
+`eat_line_tail()` 只是"从已到的缓冲里顺手吃掉"，挡不住 `CR` 和 `LF` 分两个 TCP 段到达
+的情况（真 telnet 逐键发送时就会分片），所以必须做在字节层。
+回归测试见 `tests/session.rs::crlf_input_from_real_telnet_does_not_desync` 与
+`crlf_registration_completes_in_one_pass`——这两个用例故意用 `\r\n` 结尾，
+旧测试全用 `\r`，所以这个 bug 藏了很久。
