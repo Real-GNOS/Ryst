@@ -312,3 +312,13 @@ vote-line-prefix = :
 vote-done = Your vote has been put into the box... Press any key.
 vote-saved = Kept your previous vote for 【{ $title }】. Press any key.
 vote-failed = Voting failed! Please tell a sysop to add you to that ballot. Press any key.
+
+vote-help = Ballot list: type a number to vote; R shows the last result; o closes and tallies a ballot (board master); d force-closes one (board master); q leaves. Press any key to return.
+vote-not-bm = Only the board master or a sysop can tally or close a ballot. Press any key to return.
+vote-results-none = There is no vote result yet. Press any key to return.
+vote-pick-box = Which ballot? Type its number and press Enter, or press Enter alone to cancel:
+vote-tally-confirm = Close and tally this ballot now? The ballot is deleted afterwards and the result is written under vote/. [{ $title }] (y/n)
+vote-tally-done = Tallied. { $count } ballot(s) left on this board. Press any key to return.
+vote-close-confirm = Force-close this ballot without producing a result? The votes are deleted too. [{ $title }] (y/n)
+vote-close-done = Closed. { $count } ballot(s) left on this board. Press any key to return.
+vote-op-failed = Failed: { $error }. Press any key to return.

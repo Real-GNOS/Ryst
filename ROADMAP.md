@@ -184,8 +184,15 @@ M2 刻意顺延（写进未做项，不是遗漏）：编辑器区块选择/剪�
       公开箱追加 `newlog.N`（48B `VoteLog`），改票时显示 `(修改前次投票)`；
       版式 `A.□ 标题` 左右两列对齐 `showvoteitems()` 的 `move(i+6-(i>15?16:0), …)`——
       `docs/records/vote.md`
-- [ ] 投票结果与开票：`m_vote()` + `x_results()`/`mk_result()` 结果页、`b_closepolls()` 过期清箱、
-      删箱 `dele_vote()`、`VOTE_FLAG_LIMITED`（`<board>.validlist`）与 `VOTE_FLAG_LIMITIP` 门槛；
+- [x] **开票与结果**（`mk_result()`/`vote_results()`/`dele_vote()`/`b_closepolls()`）：
+      `o` 结束并开票——统计写 `vote/<board>/results`（`(A) 选项 … N 票  约占 xx%▓▓`、数值投票 10 档 +
+      平均值、问答只列作答），公开箱另写 `log`/`slog`（后者按 IP 排序），然后从 `control` 删箱；
+      `d` 强制关箱（不生成结果，票一起删）；`R` 看 `results`；`ryst serve` 每 60 秒扫一遍，
+      过期箱（`opendate + maxdays*86400 < now`）自动开票——`docs/records/vote.md`
+- [ ] 开票后的自动发帖：原版 `postfile()` 给版面发「投票结果」「投票参与情况」「按 IP」三篇公告，
+      要动 `.DIR` 索引，跟发帖链路一起做
+- [ ] 开新投票 `vote_maintain()`：版主建箱（类型/是否公开/限 IP/天数/标题/选项数/可投票数）
+- [ ] `VOTE_FLAG_LIMITED`（`<board>.validlist` 白名单）、`VOTE_FLAG_LIMITIP`（穿梭站判定）；
       `multivote()` 的 `strollvote`（按 `time()%totalitems` 打乱选项位置防机器人）**故意不实现**，
       它会让同一箱每次进屏顺序不同、破坏逐字节锁定的版式
 - [ ] 站务密码（`check_systempasswd`）、删账号（`d_user`）、开版/改版/删版

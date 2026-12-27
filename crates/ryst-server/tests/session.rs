@@ -1693,6 +1693,17 @@ fn seed_ballot(
     .unwrap();
 }
 
+/// 给账号加站长位（开票/关箱要 `PERM_SYSOP`；fixture 里的 test 只是普通站友）。
+fn make_sysop(bbshome: &Path, userid: &[u8]) {
+    let path = bbshome.join(".PASSWDS");
+    let mut passwd = PasswdFile::open(&path).unwrap();
+    let index = passwd.find(userid).unwrap();
+    let mut rec = passwd.get(index).unwrap();
+    rec.userlevel |= ryst_admin::PERM_SYSOP;
+    passwd.set(index, &rec).unwrap();
+    passwd.save().unwrap();
+}
+
 /// 把某个账号的 `firstlogin` 往前挪 `days` 天（投票的"注册满 7 天"门槛要用）。
 fn backdate(bbshome: &Path, userid: &[u8], days: i64) {
     let path = bbshome.join(".PASSWDS");
@@ -2395,6 +2406,8 @@ async fn vote_list_shows_ballots_with_ytht_columns() {
     // 造一个投票箱：`vote/Test/control` 一条 `struct votebal`，`flag.<t>` 空。
     let vote = bbshome.join("vote").join("Test");
     std::fs::create_dir_all(&vote).unwrap();
+    // 开箱时间要贴近现在：`b_closepolls()` 会把过期箱子当场开票删掉。
+    let opendate = time::OffsetDateTime::now_utc().unix_timestamp() - 600;
     let mut bal = ryst_records::vote::VoteBal {
         userid: StrField::new(b"sysop"),
         // 磁盘上是 GBK（`vote.c` 里 title 就是 GBK 字节）。
@@ -2405,7 +2418,7 @@ async fn vote_list_shows_ballots_with_ytht_columns() {
         maxtkt: 1,
         totalitems: 2,
         flag: 1,
-        opendate: 1_700_000_000,
+        opendate,
     };
     bal.items[0][..1].copy_from_slice(b"A");
     bal.items[1][..1].copy_from_slice(b"B");
@@ -2503,4 +2516,221 @@ async fn guest_welcome_has_no_level() {
     me.send("\r").await;
     me.expect("欢迎，游客。").await;
     me.expect("版面列表").await;
+}
+
+/// 开票（`o`）：统计写 `results`、`control` 里删箱、`flag.*` 一起删。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn vote_tally_writes_results_and_removes_box() {
+    let dir = tempdir("vote-tally");
+    let bbshome = fixture(&dir, 0x5151_2626, false);
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let opendate = now - 86400;
+    seed_ballot(
+        &bbshome,
+        opendate,
+        ryst_records::vote::VoteKind::Multi,
+        2,
+        &["海边", "爬山", "在家躺着"],
+    );
+    backdate(&bbshome, b"test", 30);
+    make_sysop(&bbshome, b"test");
+
+    let (addr, listener) = start(&dir, bbshome.clone()).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut me = Client::connect(addr).await;
+    me.expect("测试站").await;
+    me.login("test", "secret").await;
+    me.expect("版面列表").await;
+    me.send("1\r").await;
+    me.expect("测试版").await;
+    me.send("v\r").await;
+    me.expect("投票箱列表").await;
+    // 先投一票（A + C），不然结果里全是 0。
+    me.send("1\r").await;
+    me.expect("将公布投票ID、IP、投票时间").await;
+    me.send(" ").await;
+    me.expect("说明：随便选一个").await;
+    me.send(" ").await;
+    me.expect("A.  海边").await;
+    me.send("A").await;
+    me.send("C").await;
+    me.send("\r").await;
+    me.expect("已经帮您投入票箱中").await;
+    me.send(" ").await;
+    me.expect("投票箱列表").await;
+
+    // `o` 结束并开票：问箱号 → 确认问句 → 回车（是）。
+    me.send("o").await;
+    me.expect("要操作第几个投票箱").await;
+    me.send("1\r").await;
+    me.expect("确定现在结束并开票吗").await;
+    me.send("\r").await;
+    me.expect("已开票，这个版还剩 0 个投票箱").await;
+    me.send(" ").await;
+    me.expect("目前并没有任何投票举行").await;
+
+    let vote_dir = bbshome.join("vote/Test");
+    let results = std::fs::read(vote_dir.join("results")).expect("开票必须写出 results");
+    let text = ryst_board::decode_gbk(&results);
+    assert!(text.contains("(A) 海边"), "选项行要在结果里：{text}");
+    assert!(text.contains("(C) 在家躺着"), "选项行要在结果里：{text}");
+    assert!(
+        text.contains("投票总人数 = \x1b[1m1\x1b[m 人"),
+        "投了一票就该是一个人：{text}"
+    );
+    assert!(text.contains("投票总票数 ="), "总票数行要在：{text}");
+    assert!(
+        std::fs::read(vote_dir.join("control")).unwrap().is_empty(),
+        "开完票 control 里不能留着这个箱"
+    );
+    assert!(
+        !vote_dir.join(format!("flag.{opendate}")).exists(),
+        "开完票 flag.<opendate> 要删掉"
+    );
+    assert!(vote_dir.join("log").exists(), "公开投票要写参与情况 log");
+    assert!(
+        vote_dir.join("slog").exists(),
+        "公开投票要写按 IP 排序的 slog"
+    );
+}
+
+/// 结果页（`R`）：直接把 `vote/<board>/results` 摊出来，没有就提示。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn vote_results_view_reads_results_file() {
+    let dir = tempdir("vote-results-view");
+    let bbshome = fixture(&dir, 0x6161_1717, false);
+    let vote_dir = bbshome.join("vote/Test");
+    std::fs::create_dir_all(&vote_dir).unwrap();
+    std::fs::write(
+        vote_dir.join("results"),
+        ryst_board::post::encode_gbk("上一轮投票的结果先放这里\n投票总人数 = 3 人\n").unwrap(),
+    )
+    .unwrap();
+    // `v` 要求至少有一个箱子，不然直接提示「没有投票举行」。
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    seed_ballot(
+        &bbshome,
+        now - 600,
+        ryst_records::vote::VoteKind::Single,
+        1,
+        &["甲", "乙"],
+    );
+
+    let (addr, listener) = start(&dir, bbshome).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut me = Client::connect(addr).await;
+    me.expect("测试站").await;
+    me.login("test", "secret").await;
+    me.expect("版面列表").await;
+    me.send("1\r").await;
+    me.expect("测试版").await;
+    me.send("v\r").await;
+    me.expect("投票箱列表").await;
+    me.send("R").await;
+    me.expect("上一轮投票的结果先放这里").await;
+    me.expect("投票总人数 = 3 人").await;
+}
+
+/// 强制关箱（`d`）：删箱删票，但**不**写结果。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn vote_close_drops_box_without_result() {
+    let dir = tempdir("vote-close");
+    let bbshome = fixture(&dir, 0x7272_3131, false);
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let opendate = now - 600;
+    seed_ballot(
+        &bbshome,
+        opendate,
+        ryst_records::vote::VoteKind::YesNo,
+        1,
+        &[],
+    );
+    make_sysop(&bbshome, b"test");
+
+    let (addr, listener) = start(&dir, bbshome.clone()).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut me = Client::connect(addr).await;
+    me.expect("测试站").await;
+    me.login("test", "secret").await;
+    me.expect("版面列表").await;
+    me.send("1\r").await;
+    me.expect("测试版").await;
+    me.send("v\r").await;
+    me.expect("投票箱列表").await;
+    me.send("d").await;
+    me.expect("要操作第几个投票箱").await;
+    me.send("1\r").await;
+    me.expect("确定强制关闭这个投票箱吗").await;
+    me.send("\r").await;
+    me.expect("已关闭，这个版还剩 0 个投票箱").await;
+
+    let vote_dir = bbshome.join("vote/Test");
+    assert!(
+        std::fs::read(vote_dir.join("control")).unwrap().is_empty(),
+        "关箱要把它从 control 里删掉"
+    );
+    assert!(
+        !vote_dir.join(format!("desc.{opendate}")).exists(),
+        "关箱要把 desc.<opendate> 删掉"
+    );
+    assert!(!vote_dir.join("results").exists(), "强制关箱不该写结果文件");
+}
+
+/// 普通站友不能开票/关箱（`o`/`d` 要 `PERM_SYSOP` 或本版版主）。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn vote_tally_denied_for_plain_user() {
+    let dir = tempdir("vote-denied");
+    let bbshome = fixture(&dir, 0x8181_4545u32.cast_signed(), false);
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    seed_ballot(
+        &bbshome,
+        now - 600,
+        ryst_records::vote::VoteKind::Single,
+        1,
+        &["甲", "乙"],
+    );
+
+    let (addr, listener) = start(&dir, bbshome.clone()).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut me = Client::connect(addr).await;
+    me.expect("测试站").await;
+    me.login("test", "secret").await;
+    me.expect("版面列表").await;
+    me.send("1\r").await;
+    me.expect("测试版").await;
+    me.send("v\r").await;
+    me.expect("投票箱列表").await;
+    me.send("o").await;
+    me.expect("只有本版版主或站长才能开票、关箱").await;
+    assert_eq!(
+        std::fs::read(bbshome.join("vote/Test/control"))
+            .unwrap()
+            .len(),
+        1336,
+        "被拒之后 control 里那个箱必须还在"
+    );
 }

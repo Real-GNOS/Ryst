@@ -311,3 +311,13 @@ vote-line-prefix = :
 vote-done = 已經幫您投入票箱中...按任意鍵繼續
 vote-saved = 保留 【{ $title }】原來的的投票。按任意鍵繼續
 vote-failed = 投票失敗! 請通知站長參加那一個選項投票。按任意鍵繼續
+
+vote-help = 投票箱列表：輸入編號進箱投票；R 看歷次結果；o 結束並開票（版主）；d 強制關箱（版主）；q 離開。按任意鍵返回
+vote-not-bm = 只有本版版主或站長才能開票、關箱。按任意鍵返回
+vote-results-none = 目前沒有任何投票的結果。按任意鍵返回
+vote-pick-box = 要操作第幾個投票箱？輸入編號後按 Enter，直接按 Enter 取消：
+vote-tally-confirm = 確定現在結束並開票嗎？開完票這個投票箱會被刪掉，結果寫進 vote/ 目錄。【{ $title }】(y/n)
+vote-tally-done = 已開票，這個版還剩 { $count } 個投票箱。按任意鍵返回
+vote-close-confirm = 確定強制關閉這個投票箱嗎？不會產生結果，票也一起刪掉。【{ $title }】(y/n)
+vote-close-done = 已關閉，這個版還剩 { $count } 個投票箱。按任意鍵返回
+vote-op-failed = 操作失敗：{ $error }。按任意鍵返回

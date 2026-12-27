@@ -300,6 +300,24 @@ pub struct SessionText {
     pub vote_saved: String,
     /// 写盘失败。
     pub vote_failed: String,
+    /// 投票箱列表的帮助（`h`）。
+    pub vote_help: String,
+    /// 不是版主/站长就不能开票关箱。
+    pub vote_not_bm: String,
+    /// 还没开过票：没有结果。
+    pub vote_results_none: String,
+    /// 问要开/关哪一个投票箱。
+    pub vote_pick_box: String,
+    /// 开票确认（带主题）。
+    pub vote_tally_confirm: String,
+    /// 开完票。
+    pub vote_tally_done: String,
+    /// 关箱确认（带主题）。
+    pub vote_close_confirm: String,
+    /// 关完箱。
+    pub vote_close_done: String,
+    /// 开票/关箱/写盘出错。
+    pub vote_op_failed: String,
     /// 审核注册的标题。
     pub admin_check_title: String,
     /// 一条待审核账号：代号 / 昵称 / 注册时间。
@@ -692,6 +710,15 @@ impl SessionText {
             vote_done: i18n.text("vote-done", None),
             vote_saved: i18n.text("vote-saved", Some(&placeholder("title"))),
             vote_failed: i18n.text("vote-failed", None),
+            vote_help: i18n.text("vote-help", None),
+            vote_not_bm: i18n.text("vote-not-bm", None),
+            vote_results_none: i18n.text("vote-results-none", None),
+            vote_pick_box: i18n.text("vote-pick-box", None),
+            vote_tally_confirm: i18n.text("vote-tally-confirm", Some(&placeholder("title"))),
+            vote_tally_done: i18n.text("vote-tally-done", Some(&placeholder("count"))),
+            vote_close_confirm: i18n.text("vote-close-confirm", Some(&placeholder("title"))),
+            vote_close_done: i18n.text("vote-close-done", Some(&placeholder("count"))),
+            vote_op_failed: i18n.text("vote-op-failed", Some(&placeholder("error"))),
             admin_check_title: i18n.text("admin-check-title", None),
             admin_check_line: i18n.text(
                 "admin-check-line",
@@ -1000,6 +1027,44 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
                     self.eat_line_tail();
                     self.write_str("\r\n").await?;
                     return Ok(Some(line));
+                }
+                0x7f | 0x08 => {
+                    if line.pop().is_some() {
+                        self.write_str("\x08 \x08").await?;
+                    }
+                }
+                other => {
+                    line.push(other);
+                    self.stream.write_all(&[other]).await?;
+                    self.stream.flush().await?;
+                }
+            }
+        }
+    }
+
+    /// 投票箱列表那种"字母是单键命令、数字要回车"的屏用这个。
+    ///
+    /// 原版 `vote_key()` 整个列表页都是单键（`R` 看结果、`o` 开票、`d` 关箱、
+    /// `h` 帮助），只有选中哪一箱靠光标。Ryst 用数字选箱，所以两套并存：
+    /// 还没输入任何字符时的这几个字母立即生效，其余字符攒到回车为止。
+    async fn read_vote_key(&mut self) -> io::Result<Option<VoteKey>> {
+        let mut line = Vec::new();
+        loop {
+            let Some(byte) = self.read_byte().await? else {
+                return Ok(None);
+            };
+            match byte {
+                b'\r' | b'\n' => {
+                    self.eat_line_tail();
+                    self.write_str("\r\n").await?;
+                    return Ok(Some(VoteKey::Line(
+                        String::from_utf8_lossy(&line).into_owned(),
+                    )));
+                }
+                b'q' | b'Q' | b'e' | b'E' | b'h' | b'H' | b'R' | b'o' | b'O' | b'd' | b'D'
+                    if line.is_empty() =>
+                {
+                    return Ok(Some(VoteKey::Key(byte)));
                 }
                 0x7f | 0x08 => {
                     if line.pop().is_some() {
@@ -3965,14 +4030,24 @@ fn idle_text(diff: i64) -> String {
     }
 }
 
-/// 投票箱列表（`vote.c` 的 `voteexp()` + `printvote()`）。
+/// 投票箱列表读到的一个键：单键命令或不带命令的整行（箱号）。
+enum VoteKey {
+    /// 未输入任何字符时按下的命令字母。
+    Key(u8),
+    /// 攒到回车为止的一行。
+    Line(String),
+}
+
+/// 投票箱列表（`vote.c` 的 `voteexp()` + `printvote()` + `vote_key()`）。
 ///
-/// 只读：开票（`m_vote`）、投票（`user_vote`）、结果（`x_results`）还没做，
-/// 见 `ROADMAP.md`。版式照原版两张表：
+/// 版式照原版两张表：
 ///
 /// - 表头 `\033[1;44m编号 开启投票箱者 开启日 %-37s   类别 天数 人数\033[m`
 /// - 数据 `" %s%3d %-12.12s %-6.6s %-37.37s %c %-4.4s %3d  %4d"，未投票前置
 ///   `\033[1m`（高亮度＝还没投）
+///
+/// 按键照 `vote_key()`：数字进箱投票（原版是光标选中后 `v`/回车）、
+/// `R` 看结果、`o` 结束并开票、`d` 强制关箱、`h` 帮助，`q`/`e` 离开。
 async fn vote_list<S>(
     conn: &mut Conn<S>,
     site: &Site,
@@ -3988,13 +4063,14 @@ where
         let _ = conn.read_byte().await?;
         return Ok(());
     };
-    let boxes = dir.boxes().unwrap_or_default();
-    if boxes.is_empty() {
-        conn.draw(std::slice::from_ref(&text.vote_none)).await?;
-        let _ = conn.read_byte().await?;
-        return Ok(());
-    }
     loop {
+        // 每轮重读：开票/关箱会改 `control`，票数也会变。
+        let boxes = dir.boxes().unwrap_or_default();
+        if boxes.is_empty() {
+            conn.draw(std::slice::from_ref(&text.vote_none)).await?;
+            let _ = conn.read_byte().await?;
+            return Ok(());
+        }
         let rows = conn.rows.saturating_sub(4).max(1);
         let pages = boxes.len().div_ceil(rows).max(1);
         let mut lines = vec![text.vote_title.clone(), ytht::paint_vote_header()];
@@ -4021,25 +4097,450 @@ where
         }
         lines.push(text.vote_hint.clone());
         conn.draw(&lines).await?;
-        let Some(line) = conn.read_command().await? else {
+        let Some(key) = conn.read_vote_key().await? else {
             return Ok(());
         };
-        let entry = String::from_utf8_lossy(&trim(&line)).into_owned();
-        if entry.eq_ignore_ascii_case("q") || entry.eq_ignore_ascii_case("e") {
-            return Ok(());
+        match key {
+            VoteKey::Key(b'q' | b'Q' | b'e' | b'E') => return Ok(()),
+            VoteKey::Key(b'h' | b'H') => {
+                conn.draw_wrapped(std::slice::from_ref(&text.vote_help))
+                    .await?;
+                let _ = conn.read_byte().await?;
+            }
+            VoteKey::Key(b'R') => {
+                vote_results_view(conn, site, text, board).await?;
+            }
+            VoteKey::Key(b'o' | b'O') => {
+                if !can_maintain_vote(site, user, board) {
+                    conn.draw_wrapped(std::slice::from_ref(&text.vote_not_bm))
+                        .await?;
+                    let _ = conn.read_byte().await?;
+                    continue;
+                }
+                let Some(index) = pick_vote_box(conn, text, &boxes).await? else {
+                    continue;
+                };
+                let bal = &boxes[index];
+                let question = text.fill(
+                    &text.vote_tally_confirm,
+                    &[("title", &ryst_board::decode_gbk(bal.title.as_bytes()))],
+                );
+                if !confirm(conn, text, &question).await? {
+                    continue;
+                }
+                match tally_box(&dir, bal) {
+                    Ok(()) => {
+                        conn.draw_wrapped(&[text.fill(
+                            &text.vote_tally_done,
+                            &[("count", &dir.boxes().map_or(0, |b| b.len()).to_string())],
+                        )])
+                        .await?;
+                    }
+                    Err(error) => {
+                        conn.draw_wrapped(&[text.fill(&text.vote_op_failed, &[("error", &error)])])
+                            .await?;
+                    }
+                }
+                let _ = conn.read_byte().await?;
+                // 开完票箱列表可能就空了，回到循环开头重读 `control`。
+            }
+            VoteKey::Key(b'd' | b'D') => {
+                if !can_maintain_vote(site, user, board) {
+                    conn.draw_wrapped(std::slice::from_ref(&text.vote_not_bm))
+                        .await?;
+                    let _ = conn.read_byte().await?;
+                    continue;
+                }
+                let Some(index) = pick_vote_box(conn, text, &boxes).await? else {
+                    continue;
+                };
+                let bal = &boxes[index];
+                let question = text.fill(
+                    &text.vote_close_confirm,
+                    &[("title", &ryst_board::decode_gbk(bal.title.as_bytes()))],
+                );
+                if !confirm(conn, text, &question).await? {
+                    continue;
+                }
+                match dir.remove_box(bal.opendate) {
+                    Ok(left) => {
+                        conn.draw_wrapped(&[
+                            text.fill(&text.vote_close_done, &[("count", &left.to_string())])
+                        ])
+                        .await?;
+                    }
+                    Err(error) => {
+                        conn.draw_wrapped(&[
+                            text.fill(&text.vote_op_failed, &[("error", &error.to_string())])
+                        ])
+                        .await?;
+                    }
+                }
+                let _ = conn.read_byte().await?;
+            }
+            VoteKey::Line(entry) => {
+                let entry = entry.trim().to_owned();
+                if entry.is_empty() {
+                    // 只有一页时 `回车` 也当离开（原版 `choose` 的行为）。
+                    if pages <= 1 {
+                        return Ok(());
+                    }
+                    continue;
+                }
+                if let Ok(number) = entry.parse::<usize>() {
+                    if (1..=boxes.len()).contains(&number) {
+                        user_vote(conn, site, text, user, &dir, &boxes[number - 1]).await?;
+                        continue;
+                    }
+                }
+            }
+            VoteKey::Key(_) => {}
         }
-        if entry.is_empty() {
-            // 只有一页时 `回车` 也当离开（原版 `choose` 的行为）。
-            if pages <= 1 {
-                return Ok(());
+    }
+}
+
+/// 版主（或站长）才能开票/关箱（原版 `IScurrBM` / `PERM_OVOTE`）。
+fn can_maintain_vote(site: &Site, user: &SessionUser, board: &str) -> bool {
+    if user.guest {
+        return false;
+    }
+    if ryst_admin::Perms::new(user.userlevel).sysop() {
+        return true;
+    }
+    site.boards()
+        .unwrap_or_default()
+        .into_iter()
+        .find(|header| String::from_utf8_lossy(header.name()).eq_ignore_ascii_case(board))
+        .is_some_and(|header| ryst_admin::board_master_of(&header, &user.userid))
+}
+
+/// 让用户挑一个投票箱（原版靠光标，这里问编号）。
+async fn pick_vote_box<S>(
+    conn: &mut Conn<S>,
+    text: &SessionText,
+    boxes: &[ryst_records::vote::VoteBal],
+) -> io::Result<Option<usize>>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    conn.draw_wrapped(std::slice::from_ref(&text.vote_pick_box))
+        .await?;
+    let line = conn.read_line(true).await?;
+    let Some(line) = line else {
+        return Ok(None);
+    };
+    let entry = String::from_utf8_lossy(&trim(&line)).into_owned();
+    Ok(entry
+        .parse::<usize>()
+        .ok()
+        .filter(|number| (1..=boxes.len()).contains(number))
+        .map(|number| number - 1))
+}
+
+/// 结果页（`vote.c` 的 `vote_results()`：`ansimore("vote/<board>/results")`）。
+async fn vote_results_view<S>(
+    conn: &mut Conn<S>,
+    site: &Site,
+    text: &SessionText,
+    board: &str,
+) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let Some(bytes) =
+        ryst_records::vote::VoteDir::open(site.root(), board).and_then(|dir| dir.results())
+    else {
+        conn.draw(std::slice::from_ref(&text.vote_results_none))
+            .await?;
+        let _ = conn.read_byte().await?;
+        return Ok(());
+    };
+    let content = ryst_board::decode_gbk(&bytes);
+    let all: Vec<&str> = content.lines().collect();
+    let page = conn.rows.saturating_sub(1).max(1);
+    for chunk in all.chunks(page) {
+        let lines: Vec<String> = chunk.iter().map(|line| (*line).to_owned()).collect();
+        conn.draw(&lines).await?;
+        let _ = conn.read_byte().await?;
+    }
+    Ok(())
+}
+
+/// 结束并开票（`vote.c` 的 `mk_result()`，不含"自动发帖到版面"）。
+///
+/// 原版开完票会给版面发三篇公告帖（结果／参与情况／按 IP 排序的参与情况），
+/// 这里只落 `results`/`log`/`slog` 三个文件：发帖要动 `.DIR` 索引，属于
+/// `ryst-migrate`/发帖链路那一批的事，记在 `docs/records/vote.md`。
+fn tally_box(
+    dir: &ryst_records::vote::VoteDir,
+    bal: &ryst_records::vote::VoteBal,
+) -> Result<(), String> {
+    let ballots = dir.flags(bal.opendate).map_err(|e| e.to_string())?;
+    let desc = dir.desc_or_empty(bal.opendate);
+    let results = tally_results(bal, &ballots, &desc);
+    dir.write_results(&results).map_err(|e| e.to_string())?;
+    if bal.is_open() {
+        let logs = dir.newlog(bal.opendate).map_err(|e| e.to_string())?;
+        dir.write_log(&tally_log(&logs, false))
+            .map_err(|e| e.to_string())?;
+        dir.write_slog(&tally_log(&logs, true))
+            .map_err(|e| e.to_string())?;
+    }
+    dir.remove_box(bal.opendate).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// 结果文件里的类别名（`vote.c` 的 `vote_type[]`）。
+///
+/// 这几个字是**写进 `results` 的字节**，会被 YTHT 原程序直接 `ansimore` 显示，
+/// 所以固定中文、不走 Fluent：它不是界面文案，是磁盘格式的一部分
+/// （见 `docs/records/vote.md` 的"写入规则"）。
+const RESULT_KINDS: [&str; 5] = ["是非", "单选", "复选", "数字", "问答"];
+
+/// 按 GBK 字节宽度右侧补空格（C 的 `%-40s`，宽度按字节不是按字）。
+fn pad_gbk(text: &str, width: usize) -> Vec<u8> {
+    let mut bytes = ryst_board::post::encode_gbk(text).unwrap_or_else(|_| text.as_bytes().to_vec());
+    if bytes.len() < width {
+        bytes.resize(width, b' ');
+    }
+    bytes
+}
+
+/// 统计一个投票箱并生成 `results` 的内容（`mk_result()` 的前半段）。
+///
+/// 结构与原版逐行对应：`⊙ 投票开启于/主题/可投票数/票选题目描述` + 描述原文 +
+/// `** 投票结果:` + 每项 `(A) 选项   N 票  约占 xx%▓▓▓` + 总人数/总票数 +
+/// `┤使用者建议或意见├` 横条 + 各人建议（非问答类叫"建议"，问答类叫"作答"）。
+fn tally_results(
+    bal: &ryst_records::vote::VoteBal,
+    ballots: &[ryst_records::vote::Ballot],
+    desc: &[u8],
+) -> Vec<u8> {
+    use ryst_records::vote::VoteKind;
+    let kind = VoteKind::from_byte(bal.kind).unwrap_or(VoteKind::YesNo);
+    // `result[0..32]` 每项票数、`result[31]` 数值投票的总和、`result[32]` 总人数。
+    let mut result = [0u32; 33];
+    let mut advice: Vec<u8> = Vec::new();
+    for ballot in ballots {
+        if ballot.msg[0][0] != 0 {
+            let uid = String::from_utf8_lossy(&trim(ballot.uid.as_bytes())).into_owned();
+            let head = if kind == VoteKind::Asking {
+                format!("{uid} 的作答如下：\n")
+            } else {
+                format!("{uid} 的建议如下：\n")
+            };
+            advice.extend_from_slice(&rstyb("\x1b[1m"));
+            advice.extend_from_slice(&gbk_lossy(&head));
+            advice.extend_from_slice(&rstyb("\x1b[m"));
+            for line in &ballot.msg {
+                advice.extend_from_slice(
+                    &line[..line.iter().position(|b| *b == 0).unwrap_or(line.len())],
+                );
+                advice.push(b'\n');
             }
         }
-        if let Ok(number) = entry.parse::<usize>() {
-            if (1..=boxes.len()).contains(&number) {
-                user_vote(conn, site, text, user, &dir, &boxes[number - 1]).await?;
+        result[32] += 1;
+        if kind == VoteKind::Asking {
+            continue;
+        }
+        if kind == VoteKind::Value {
+            result[31] = result[31].saturating_add(ballot.voted);
+            let bucket =
+                (u64::from(ballot.voted) * 10) / (u64::try_from(bal.maxtkt).unwrap_or(0) + 1);
+            let bucket = usize::try_from(bucket).unwrap_or(31).min(9);
+            result[bucket] += 1;
+        } else {
+            for (index, slot) in result.iter_mut().enumerate().take(32) {
+                if (ballot.voted >> index) & 1 != 0 {
+                    *slot += 1;
+                }
+            }
+        }
+    }
+    let bold = |s: &str| format!("\x1b[1m{s}\x1b[m");
+    let mut out: Vec<u8> = Vec::new();
+    out.extend_from_slice(&gbk_lossy(&format!(
+        "\x1b[1;44;36m——————————————┤使用者{}├——————————————\x1b[m\n\n\n",
+        if kind == VoteKind::Asking {
+            "此次的作答"
+        } else {
+            "建议或意见"
+        }
+    )));
+    out.extend_from_slice(&gbk_lossy(&format!(
+        "⊙ 投票开启于：{}  类别：{}\n",
+        bold(&ctime24(bal.opendate)),
+        bold(RESULT_KINDS[usize::from(kind.to_byte() - 1)])
+    )));
+    out.extend_from_slice(&gbk_lossy(&format!(
+        "⊙ 主题：{}\n",
+        bold(&ryst_board::decode_gbk(bal.title.as_bytes()))
+    )));
+    match kind {
+        VoteKind::Value => out.extend_from_slice(&gbk_lossy(&format!(
+            "⊙ 此次投票的值不可超过：{}\n\n",
+            bold(&bal.maxtkt.to_string())
+        ))),
+        VoteKind::Multi => out.extend_from_slice(&gbk_lossy(&format!(
+            "⊙ 此次投票的可投票数：{}\n\n",
+            bold(&bal.maxtkt.to_string())
+        ))),
+        _ => {}
+    }
+    out.extend_from_slice(&gbk_lossy("⊙ 票选题目描述：\n\n"));
+    out.extend_from_slice(desc);
+    if !desc.ends_with(b"\n") && !desc.is_empty() {
+        out.push(b'\n');
+    }
+    out.extend_from_slice(&gbk_lossy("\n** 投票结果:\n\n"));
+    let total = match kind {
+        VoteKind::Value | VoteKind::Asking => result[32],
+        _ => {
+            let sum: u32 = result[..usize::try_from(bal.totalitems).unwrap_or(0).min(32)]
+                .iter()
+                .sum();
+            sum
+        }
+    };
+    let denominator = total.max(1);
+    match kind {
+        VoteKind::Value => {
+            let max = i64::from(bal.maxtkt);
+            for i in 0..10i64 {
+                let from = (i * max) / 10 + i64::from(i != 0);
+                let to = ((i + 1) * max) / 10;
+                let count = result[usize::try_from(i).unwrap_or(0)];
+                let percent = (f64::from(count) * 100.0 / f64::from(denominator) + 0.5) as u32;
+                out.extend_from_slice(&gbk_lossy(&format!(
+                    "{} 到 {} 之间有 {} 票  约占 ",
+                    bold(&format!("{from:4}")),
+                    bold(&format!("{to:4}")),
+                    bold(&format!("{count:4}"))
+                )));
+                out.extend_from_slice(&gbk_lossy(&format!("{percent:3}%")));
+                out.extend_from_slice(&bar(percent, usize::try_from(i).unwrap_or(0)));
+            }
+            out.extend_from_slice(&gbk_lossy(&format!(
+                "此次投票结果平均值是: {}\n",
+                bold(&(result[31] / denominator).to_string())
+            )));
+        }
+        VoteKind::Asking => {}
+        _ => {
+            let items = bal.item_list();
+            for (index, item) in items.iter().enumerate() {
+                let count = result[index];
+                let percent = count * 100 / denominator;
+                let mut line = Vec::new();
+                line.extend_from_slice(&gbk_lossy(&format!(
+                    "({}) ",
+                    char::from(b'A' + index as u8)
+                )));
+                line.extend_from_slice(&pad_gbk(&ryst_board::decode_gbk(item), 40));
+                line.extend_from_slice(&gbk_lossy(&format!("  {count:4} 票  约占 {percent:3}%")));
+                out.extend_from_slice(&line);
+                out.extend_from_slice(&bar(percent, index));
+            }
+        }
+    }
+    out.extend_from_slice(&gbk_lossy(&format!(
+        "\n投票总人数 = {} 人\n",
+        bold(&result[32].to_string())
+    )));
+    out.extend_from_slice(&gbk_lossy(&format!(
+        "投票总票数 ={} 票\n\n",
+        bold(&format!(" {}", total))
+    )));
+    out.extend_from_slice(&gbk_lossy(&format!(
+        "\x1b[1;44;36m——————————————┤使用者{}├——————————————\x1b[m\n\n\n",
+        if kind == VoteKind::Asking {
+            "此次的作答"
+        } else {
+            "建议或意见"
+        }
+    )));
+    out.extend_from_slice(&advice);
+    out
+}
+
+/// 百分比色块（原版 `blk[]` 那套半格字符 + `\033[3Nm` 七色循环）。
+fn bar(percent: u32, index: usize) -> Vec<u8> {
+    const BLK: [&str; 9] = ["█", "▉", "▊", "▋", "▌", "▍", "▎", "▏", " "];
+    let mut out = gbk_lossy(&format!("\x1b[3{}m", 1 + index % 7));
+    for _ in 0..percent / 16 {
+        out.extend_from_slice(&gbk_lossy(BLK[0]));
+    }
+    out.extend_from_slice(&gbk_lossy(
+        BLK[8 - usize::try_from((percent % 16) / 2).unwrap_or(0)],
+    ));
+    out.extend_from_slice(b"\x1b[m\n");
+    out
+}
+
+/// 参与情况表（`mk_result()` 里的 `log`/`slog`，`sorted` 为真时按 IP 排序）。
+fn tally_log(logs: &[ryst_records::vote::VoteLog], sorted: bool) -> Vec<u8> {
+    let mut rows: Vec<&ryst_records::vote::VoteLog> = logs.iter().collect();
+    if sorted {
+        rows.sort_by(|a, b| a.ip.as_bytes().cmp(b.ip.as_bytes()));
+    }
+    let mut out = gbk_lossy(&format!(
+        "{:>12}   {:>16}   {:>24}\n",
+        "ID", "IP", "投票时间"
+    ));
+    for log in rows {
+        let uid = String::from_utf8_lossy(&trim(log.uid.as_bytes())).into_owned();
+        let ip = String::from_utf8_lossy(&trim(log.ip.as_bytes())).into_owned();
+        out.extend_from_slice(&gbk_lossy(&format!(
+            "{uid:>12}   {ip:>16}   {} {}\n",
+            ctime24(log.votetime),
+            if log.voted == 0 { "0" } else { "" }
+        )));
+    }
+    out
+}
+
+/// 转 GBK，编不出来的字用 `?` 顶（原版也是这么干）。
+fn gbk_lossy(text: &str) -> Vec<u8> {
+    ryst_board::post::encode_gbk(text).unwrap_or_else(|_| text.as_bytes().to_vec())
+}
+
+/// ASCII 转义序列（`\x1b` 在 GBK 里就是一字节，这个只是让上面读起来整齐）。
+fn rstyb(text: &str) -> Vec<u8> {
+    text.as_bytes().to_vec()
+}
+
+/// 过期投票箱自动开票（`b_closepolls()`）。
+///
+/// 原版在 `main.c` 的定时器里调它：每轮把 `vote/<board>/control` 全扫一遍，
+/// `opendate + maxdays * 86400 < now` 的箱子直接 `mk_result()`——注意是**开票**
+/// 不是关箱，所以过期箱子会变成 `results` 文件然后从 `control` 里消失。
+///
+/// 这里每 60 秒扫一次（原版用共享内存里的 `pollvote` 做 300 秒节流 + 按最近
+/// 关箱时间调度；单进程用不上那套）。
+pub(crate) async fn poll_closed_votes(site: Site) {
+    loop {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| i64::try_from(elapsed.as_secs()).unwrap_or(0));
+        for board in ryst_records::vote::boards_with_votes(site.root()) {
+            let Some(dir) = ryst_records::vote::VoteDir::open(site.root(), &board) else {
                 continue;
+            };
+            for bal in dir.boxes().unwrap_or_default() {
+                let close = bal.opendate + i64::from(bal.maxdays) * 86_400;
+                if now > close {
+                    match tally_box(&dir, &bal) {
+                        Ok(()) => eprintln!(
+                            "投票箱到期开票：{board}/{}（开启于 {}）",
+                            ryst_board::decode_gbk(bal.title.as_bytes()),
+                            bal.opendate
+                        ),
+                        Err(error) => eprintln!("投票箱到期开票失败：{board}：{error}"),
+                    }
+                }
             }
         }
+        tokio::time::sleep(Duration::from_secs(60)).await;
     }
 }
 

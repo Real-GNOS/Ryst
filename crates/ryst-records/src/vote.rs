@@ -275,6 +275,22 @@ impl VoteLog {
     }
 }
 
+/// 扫 `vote/` 下所有有投票目录的版面名（`b_closepolls()` 要遍历全站）。
+#[must_use]
+pub fn boards_with_votes(root: impl AsRef<Path>) -> Vec<String> {
+    let vote = root.as_ref().join("vote");
+    let Ok(entries) = fs::read_dir(&vote) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.path().join("control").is_file())
+        .filter_map(|entry| entry.file_name().to_str().map(str::to_owned))
+        .collect();
+    names.sort();
+    names
+}
+
 /// 一个版面的投票目录 `vote/<board>/`。
 #[derive(Clone, Debug)]
 pub struct VoteDir {
@@ -377,10 +393,68 @@ impl VoteDir {
         })
     }
 
+    /// 从 `control` 里删掉一个投票箱，并删掉它的 `flag.N`/`desc.N`/`newlog.N`。
+    ///
+    /// 原版是 `delete_record()` 按第几条删、再 `deltree()` 这三个文件；这里按
+    /// `opendate` 匹配（一票箱一开启时间，不会重）。返回剩下几个箱。
+    pub fn remove_box(&self, opendate: i64) -> Result<usize, RecordError> {
+        let path = self.path.join("control");
+        let bytes = fs::read(&path).unwrap_or_default();
+        let mut kept = Vec::with_capacity(bytes.len());
+        for chunk in bytes.chunks_exact(VOTEBAL_LEN) {
+            match VoteBal::from_bytes(chunk) {
+                Some(bal) if bal.opendate == opendate => {}
+                Some(_) => kept.extend_from_slice(chunk),
+                None => {}
+            }
+        }
+        fs::write(&path, &kept).map_err(|source| RecordError::Io {
+            path: path.display().to_string(),
+            source,
+        })?;
+        for name in [
+            format!("flag.{opendate}"),
+            format!("desc.{opendate}"),
+            format!("newlog.{opendate}"),
+        ] {
+            let _ = fs::remove_file(self.path.join(name));
+        }
+        Ok(kept.len() / VOTEBAL_LEN)
+    }
+
     /// `results`：结果文本（GBK，原样返回给 `ansimore`）。
     #[must_use]
     pub fn results(&self) -> Option<Vec<u8>> {
         fs::read(self.path.join("results")).ok()
+    }
+
+    /// 写 `results`（开票结果，`mk_result()` 的产物）。
+    pub fn write_results(&self, bytes: &[u8]) -> Result<(), RecordError> {
+        self.write_named("results", bytes)
+    }
+
+    /// 写 `log`（公开投票的参与情况，按投票人顺序）。
+    pub fn write_log(&self, bytes: &[u8]) -> Result<(), RecordError> {
+        self.write_named("log", bytes)
+    }
+
+    /// 写 `slog`（同上，按 IP 排序）。
+    pub fn write_slog(&self, bytes: &[u8]) -> Result<(), RecordError> {
+        self.write_named("slog", bytes)
+    }
+
+    /// `desc.<opendate>`：没有就当空（开票时拼标题用，缺文件不该让开票失败）。
+    #[must_use]
+    pub fn desc_or_empty(&self, opendate: i64) -> Vec<u8> {
+        self.desc(opendate).unwrap_or_default()
+    }
+
+    fn write_named(&self, name: &str, bytes: &[u8]) -> Result<(), RecordError> {
+        let path = self.path.join(name);
+        fs::write(&path, bytes).map_err(|source| RecordError::Io {
+            path: path.display().to_string(),
+            source,
+        })
     }
 
     /// `desc.<opendate>`：选项说明文本。
@@ -468,6 +542,45 @@ mod tests {
         assert_eq!(VoteBal::from_bytes(&bytes), Some(bal));
         assert_eq!(bal.item_list(), vec![&b"A"[..], &b"B"[..]]);
         assert!(bal.is_open());
+    }
+
+    #[test]
+    fn remove_box_drops_record_and_files() {
+        let dir = std::env::temp_dir().join(format!("ryst-vote-rm-{}", std::process::id()));
+        let vote_root = dir.join("vote").join("Test");
+        fs::create_dir_all(&vote_root).unwrap();
+        let mut raw = Vec::new();
+        for opendate in [100i64, 200] {
+            let mut bal = VoteBal {
+                userid: StrField::new(b"sysop"),
+                title: StrField::new(b"t"),
+                kind: VoteKind::Single.to_byte(),
+                items: [[0u8; 38]; 32],
+                maxdays: 3,
+                maxtkt: 1,
+                totalitems: 1,
+                flag: 1,
+                opendate,
+            };
+            bal.items[0][..1].copy_from_slice(b"A");
+            raw.extend_from_slice(&bal.to_bytes());
+        }
+        fs::write(vote_root.join("control"), &raw).unwrap();
+        for name in ["flag.100", "desc.100", "newlog.100"] {
+            fs::write(vote_root.join(name), b"x").unwrap();
+        }
+
+        let vote = VoteDir::open(&dir, "Test").unwrap();
+        assert_eq!(vote.remove_box(100).unwrap(), 1, "删完还剩一个箱");
+        let boxes = vote.boxes().unwrap();
+        assert_eq!(boxes.len(), 1);
+        assert_eq!(boxes[0].opendate, 200);
+        for name in ["flag.100", "desc.100", "newlog.100"] {
+            assert!(!vote_root.join(name).exists(), "{name} 要一起删掉");
+        }
+        // 别人的文件不能碰。
+        assert!(vote_root.join("control").exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
