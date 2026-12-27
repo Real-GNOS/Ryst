@@ -327,3 +327,38 @@ fn cancel_archives_to_deleted_and_marks_record() {
         1
     );
 }
+
+/// 删版之后 `.BOARDS` 会留空槽（`filename[0] == 0`）。列表必须跳过它，
+/// 否则老站搬过来会冒出几行没有名字的「版面」。
+#[test]
+fn boards_skip_empty_slots() {
+    let dir = tempdir("empty-slot");
+    // 三个槽位：Test、空、vote。
+    let mut table = BoardTable::from_bytes(
+        dir.join(".BOARDS").display().to_string(),
+        vec![0u8; 512 * 3],
+    )
+    .unwrap();
+    let mut first = BoardHeader::default();
+    first.filename[..4].copy_from_slice(b"Test");
+    table.set(0, &first).unwrap();
+    let mut third = BoardHeader::default();
+    third.filename[..4].copy_from_slice(b"vote");
+    table.set(2, &third).unwrap();
+    table.save().unwrap();
+    std::fs::create_dir_all(dir.join("boards/vote")).unwrap();
+
+    let boards = Site::new(&dir).boards().unwrap();
+    let names: Vec<String> = boards
+        .iter()
+        .map(|header| {
+            let end = header
+                .filename
+                .iter()
+                .position(|byte| *byte == 0)
+                .unwrap_or(header.filename.len());
+            String::from_utf8_lossy(&header.filename[..end]).into_owned()
+        })
+        .collect();
+    assert_eq!(names, vec!["Test".to_owned(), "vote".to_owned()]);
+}

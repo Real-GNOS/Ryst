@@ -344,3 +344,44 @@ vote-main-ok = 投票箱開好了。按任意鍵返回
 vote-main-yn0 = 贊成  （是的）
 vote-main-yn1 = 不贊成（不是）
 vote-main-yn2 = 沒意見（不清楚）
+
+init-done = 站點已建好：{ $path }
+init-sysop =   站務：{ $id } / { $password }
+init-guest =   遊客：{ $id }（免密，登入畫面的口令也填 { $id }）
+init-boards =   看板：{ $list }
+init-banner =   標語：{ $path }（改完不用重啟）
+init-next = 下一步：ryst serve
+init-where =   站點資料在 { $bbshome }，設定放 { $config }（讀不到就用內建預設值）。
+init-secret-once =   口令只顯示這一次：先登入，再改成自己的。
+init-failed = ryst init 失敗：{ $error }
+
+# ---- `ryst init -i` 精靈 ----
+init-wizard-title = 建站精靈
+init-step = 第 { $now } 步 / 共 { $total } 步
+init-welcome-title = 這一步會建什麼
+init-welcome-body = 會在 { $path } 寫一份完整的站點：
+    資料：.PASSWDS（站務 + 遊客）、.BOARDS（Test/SYSOP/vote）
+    看板：每個看板一份空 .DIR
+    畫面：進站畫面、離站畫面、註冊須知
+    其他：站務的 home 目錄、標語檔
+   按 Enter 繼續。
+init-continue = Enter 繼續，q 取消
+init-default = 目前值 / 預設：{ $value }
+init-hint-value = Enter＝用目前值，直接打字＝改成新的，q＝取消
+init-hint-id = 只能用英文字母或數字，1-13 位元組
+init-hint-password = Enter＝用上面這個口令（只顯示這一次），q＝取消
+init-yes-no = y＝是，n＝否，Enter＝目前值，q＝取消
+init-ask-bbshome = 站點資料目錄
+init-ask-sitename = 站點名稱（進站畫面顯示的名字）
+init-ask-domain = 網域
+init-ask-sysop = 站務代號
+init-ask-password = 站務口令
+init-ask-banner = 標語檔
+init-ask-demo = 放兩篇示範文章？
+init-ask-force = 目錄非空時清掉重建？
+init-summary-title = 確認一下
+init-summary-line = { $key }：{ $value }
+init-confirm = Enter＝開始建站，q＝取消
+init-cancelled = 已取消，什麼都沒寫。
+init-needs-tty = `-i` 需要一個終端；腳本裡請直接用參數（--bbshome / --sysop / --password）。
+init-bad-id = 「{ $value }」不能當代號：只能用英文字母或數字，1-13 位元組。

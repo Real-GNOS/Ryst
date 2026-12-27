@@ -5,6 +5,7 @@
 //! `ryst-server` 只是它链接的库（`AGENTS.md` §2.1）。
 
 mod elevate;
+mod wizard;
 
 use std::process::ExitCode;
 
@@ -73,6 +74,47 @@ enum Command {
         /// Override the listen address from the config file.
         #[arg(long, value_name = "ADDR")]
         listen: Option<String>,
+    },
+
+    /// 建一个能直接跑的最小站点（默认落到 `/etc/ryst/bbshome`）。
+    ///
+    /// 装完 `ryst` 之后的第一条命令。`bbshome` 非空就拒绝，除非 `--force`。
+    Init {
+        /// 站点数据目录；默认 `/etc/ryst/bbshome`。
+        #[arg(long, value_name = "DIR")]
+        bbshome: Option<String>,
+
+        /// 站点名（进/离站画面里的 `$bbsname`）。
+        #[arg(long, value_name = "NAME", default_value = "Ryst")]
+        site_name: String,
+
+        /// 域名。
+        #[arg(long, value_name = "DOMAIN", default_value = "ryst.local")]
+        domain: String,
+
+        /// 站务代号。
+        #[arg(long, value_name = "ID", default_value = "SYSOP")]
+        sysop: String,
+
+        /// 站务口令；不给就随机生成一个并打出来。
+        #[arg(long, value_name = "PW")]
+        password: Option<String>,
+
+        /// 标语文件；默认 `/etc/ryst/banner`，已存在就不覆盖。
+        #[arg(long, value_name = "PATH")]
+        banner: Option<String>,
+
+        /// 塞两篇演示帖（跟 `mksite` 一样，评估版式用）。
+        #[arg(long)]
+        demo: bool,
+
+        /// `bbshome` 非空也清掉重建。
+        #[arg(long)]
+        force: bool,
+
+        /// 交互向导：全屏一步一问，回车收默认值，`q` 取消。
+        #[arg(short = 'i', long = "interactive")]
+        interactive: bool,
     },
 
     /// Run the standalone chat server (原版 `bin/bbschatd`).
@@ -159,6 +201,105 @@ fn run_servchat(
     }
 }
 
+/// `ryst init` 的参数（命令行直接给一份，`-i` 时当成向导的默认值）。
+pub struct InitArgs {
+    /// 站点数据目录。
+    pub bbshome: Option<String>,
+    /// 站点名。
+    pub site_name: String,
+    /// 域名。
+    pub domain: String,
+    /// 站务代号。
+    pub sysop: String,
+    /// 站务口令。
+    pub password: Option<String>,
+    /// 标语文件。
+    pub banner: Option<String>,
+    /// 塞演示帖。
+    pub demo: bool,
+    /// 非空也重建。
+    pub force: bool,
+    /// 交互向导。
+    pub interactive: bool,
+}
+
+/// `ryst init`：建站，然后把「拿什么登、下一步干什么」一次说清。
+fn run_init(i18n: &I18n, mut args_in: InitArgs) -> ExitCode {
+    if args_in.interactive {
+        match wizard::run(i18n, &args_in) {
+            wizard::Outcome::Done(answers) => {
+                args_in.bbshome = Some(answers.bbshome);
+                args_in.site_name = answers.site_name;
+                args_in.domain = answers.domain;
+                args_in.sysop = answers.sysop;
+                args_in.password = Some(answers.password);
+                args_in.banner = Some(answers.banner);
+                args_in.demo = answers.demo;
+                args_in.force = answers.force;
+            }
+            wizard::Outcome::Cancelled => {
+                println!("{}", i18n.text("init-cancelled", None));
+                return ExitCode::SUCCESS;
+            }
+            wizard::Outcome::NoTty => {
+                eprintln!("{}", i18n.text("init-needs-tty", None));
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    let bbshome = args_in
+        .bbshome
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(ryst_server::BBSHOME_PATH));
+    let banner = args_in
+        .banner
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(ryst_server::BANNER_PATH));
+    let password = args_in
+        .password
+        .unwrap_or_else(ryst_server::init::random_password);
+    let options = ryst_server::init::Options {
+        bbshome,
+        site_name: args_in.site_name,
+        domain: args_in.domain,
+        sysop_id: args_in.sysop,
+        sysop_password: password,
+        demo_posts: args_in.demo,
+        force: args_in.force,
+        banner: Some(banner),
+    };
+    let created = match ryst_server::init::create_site(&options) {
+        Ok(created) => created,
+        Err(error) => {
+            let mut args = FluentArgs::new();
+            args.set("error", error.to_string());
+            eprintln!("{}", i18n.text("init-failed", Some(&args)));
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut args = FluentArgs::new();
+    args.set("path", created.bbshome.display().to_string());
+    println!("{}", i18n.text("init-done", Some(&args)));
+    args.set("id", created.sysop_id.clone());
+    args.set("password", created.sysop_password.clone());
+    println!("{}", i18n.text("init-sysop", Some(&args)));
+    args.set("id", created.guest_id.clone());
+    println!("{}", i18n.text("init-guest", Some(&args)));
+    args.set("list", created.boards.join(" "));
+    println!("{}", i18n.text("init-boards", Some(&args)));
+    if let Some(banner) = &created.banner {
+        args.set("path", banner.display().to_string());
+        println!("{}", i18n.text("init-banner", Some(&args)));
+    }
+    println!();
+    println!("{}", i18n.text("init-next", None));
+    args.set("bbshome", created.bbshome.display().to_string());
+    args.set("config", ryst_server::CONFIG_PATH);
+    println!("{}", i18n.text("init-where", Some(&args)));
+    println!("{}", i18n.text("init-secret-once", None));
+    ExitCode::SUCCESS
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let dir = cli
@@ -186,11 +327,11 @@ fn main() -> ExitCode {
     }
 
     // 起服务要绑低段端口、读写 `/etc/ryst`：非 root 就先把自己 sudo 起来。
-    let serves = matches!(
+    let needs_root = matches!(
         cli.command,
-        Some(Command::Serve { .. } | Command::Servchat { .. })
+        Some(Command::Serve { .. } | Command::Servchat { .. } | Command::Init { .. })
     );
-    if serves && !cli.no_elevate {
+    if needs_root && !cli.no_elevate {
         if elevate::will_elevate() {
             println!("{}", i18n.text("elevate-ask", None));
         }
@@ -213,6 +354,30 @@ fn main() -> ExitCode {
             Some(Command::Servchat { listen, config }) => {
                 run_servchat(&i18n, config, listen, lang_flag)
             }
+            Some(Command::Init {
+                bbshome,
+                site_name,
+                domain,
+                sysop,
+                password,
+                banner,
+                demo,
+                force,
+                interactive,
+            }) => run_init(
+                &i18n,
+                InitArgs {
+                    bbshome,
+                    site_name,
+                    domain,
+                    sysop,
+                    password,
+                    banner,
+                    demo,
+                    force,
+                    interactive,
+                },
+            ),
             None => ExitCode::SUCCESS,
         };
     }
@@ -245,17 +410,10 @@ fn main() -> ExitCode {
         return check_bbshome(&i18n, &bbshome);
     }
 
-    match cli.command {
-        Some(Command::Serve { config, listen }) => run_serve(&i18n, config, listen, lang_flag),
-        Some(Command::Servchat { listen, config }) => {
-            run_servchat(&i18n, config, listen, lang_flag)
-        }
-        None => {
-            println!();
-            println!("{}", i18n.text("cli-usage", None));
-            ExitCode::SUCCESS
-        }
-    }
+    // 走到这儿 `command` 一定是 `None`（上面 `is_some()` 已经 return 了）。
+    println!();
+    println!("{}", i18n.text("cli-usage", None));
+    ExitCode::SUCCESS
 }
 
 /// `ryst serve`：读配置、装配 tokio、把服务跑起来。

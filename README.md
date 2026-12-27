@@ -28,21 +28,39 @@ cargo run -p ryst-cli -- --lang zh-TW
 | `ryst-admin` | `userlevel` 权限位（`permissions.h`）、版主判定（`.BOARDS` 的 `bm[]`）、等级（`cuserexp`/`cperf`/`countlife`） | 完成 |
 | `ryst-telnet` | `IAC` 协商、`NAWS`/`TTYPE` | 完成 |
 | `ryst-server` | 配置、banner 热重载、监听、会话循环（登录→版面→文章→正文→发帖/回复→站内信） | 完成（M1 + M2 前半） |
-| `ryst-cli` | 产 bin `ryst`；`serve`、`servchat`、`--check <bbshome>`、`--dump <bbshome>`（互操作清单） | 完成 |
+| `ryst-cli` | 产 bin `ryst`；`init`、`serve`、`servchat`、`--check <bbshome>`、`--dump <bbshome>`（互操作清单） | 完成 |
 
 ## 跑起来（服务端）
 
 面向用户的二进制只有一个：`ryst`。没有 `ryst-server` 这个可执行文件，
 `ryst-server` 是库 crate，`ryst-cli` 负责产出 `ryst` 这个 bin。
 
+装完 crate 之后是三条命令：
+
+```sh
+cargo install ryst-cli                 # 发行版装法
+ryst init                              # 建站：写 /etc/ryst/bbshome，打出一个站务口令（只显示这一次）
+ryst init -i                           # 同上，但是全屏向导：一步一问，回车收默认值，q 取消
+ryst serve                             # 启动服务端（telnet，默认 0.0.0.0:23）
+```
+
+`ryst init` 会建 `.PASSWDS`（站务 + 游客）、`.BOARDS`（`Test`/`SYSOP`/`vote`）、
+每个版面的空 `.DIR`、`etc/{Welcome,Welcome2,register,logout}`、根 `Welcome2`、
+站务的 `home/<X>/<userid>`，以及 `/etc/ryst/banner`（已存在就不动）。
+拿它打出来的站务口令登录，`A` 是站务菜单。要覆盖已有站必须显式 `--force`；
+要一份带演示帖的评估站就加 `--demo`。
+
+从源码跑也行：
+
 ```sh
 cargo build --release -p ryst-cli      # 产物：target/release/ryst
+target/release/ryst init --bbshome /var/lib/ryst/bbshome
 target/release/ryst serve              # 启动服务端（telnet，默认 0.0.0.0:23）
 target/release/ryst servchat           # 启动独立聊天服务器（7201–7204 四个房间）
 ```
 
-两个服务命令在**非 root** 下会自己 `sudo` 重跑一遍（提示一行、等你输密码），
-因为要绑低段端口和读写 `/etc/ryst`。不想提权就加 `--no-elevate`；
+`init`、`serve`、`servchat` 三个命令在**非 root** 下会自己 `sudo` 重跑一遍
+（提示一行、等你输密码），因为要绑低段端口和读写 `/etc/ryst`。不想提权就加 `--no-elevate`；
 没有终端（CI、nohup）时不会去碰 `sudo`，直接报错退出。
 
 部署布局是公开契约（细节见 `AGENTS.md` §2.2）：
@@ -51,7 +69,7 @@ target/release/ryst servchat           # 启动独立聊天服务器（7201–72
 |---|---|---|
 | `/etc/ryst/config` | 唯一配置文件（TOML） | 用内置默认值启动并 warn |
 | `/etc/ryst/banner` | 登录标语（UTF-8 纯文本，改完不重启即生效） | 回退到 i18n 文案 |
-| `/etc/ryst/bbshome` | 站点数据（YTHT 目录树），默认值；可用 `bbshome =` 改到别处 | 启动失败 |
+| `/etc/ryst/bbshome` | 站点数据（YTHT 目录树），默认值；可用 `bbshome =` 改到别处 | `ryst serve` 报「没有 .PASSWDS，拒绝启动」，先跑 `ryst init` |
 
 配置文件示例：
 

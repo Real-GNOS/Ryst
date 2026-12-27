@@ -202,3 +202,27 @@ async fn serve_draws_banner_and_closes_on_keypress() {
         () = client => {}
     }
 }
+
+/// 老站搬过来的 banner 是 GBK：必须解成中文，不能 `from_utf8_lossy` 打成 `��`。
+#[test]
+fn banner_decodes_gbk_from_old_sites() {
+    let dir = tempdir("gbk-banner");
+    let path = dir.join("banner");
+    // GBK「欢迎光临」+ ASCII。
+    let gbk = encoding_rs::GBK.encode("欢迎光临\n").0.into_owned();
+    std::fs::write(&path, &gbk).expect("写 banner");
+
+    let mut banner = Banner::new(&path);
+    assert_eq!(banner.text(), Some("欢迎光临\n"));
+}
+
+/// 新写的 banner 是 UTF-8，同样要原样出来（中英混排、emoji 都不能坏）。
+#[test]
+fn banner_keeps_utf8_as_is() {
+    let dir = tempdir("utf8-banner");
+    let path = dir.join("banner");
+    std::fs::write(&path, "Ryst 站 · 欢迎\n").expect("写 banner");
+
+    let mut banner = Banner::new(&path);
+    assert_eq!(banner.text(), Some("Ryst 站 · 欢迎\n"));
+}

@@ -345,3 +345,44 @@ vote-main-ok = Ballot opened. Press any key.
 vote-main-yn0 = Agree (yes)
 vote-main-yn1 = Disagree (no)
 vote-main-yn2 = No opinion
+
+init-done = Site created: { $path }
+init-sysop =   sysop: { $id } / { $password }
+init-guest =   guest: { $id } (no password; type { $id } at the password prompt)
+init-boards =   boards: { $list }
+init-banner =   banner: { $path } (no restart needed after edits)
+init-next = Next: ryst serve
+init-where =   Site data in { $bbshome }; config goes to { $config } (built-in defaults if missing).
+init-secret-once =   The password is shown once: log in, then change it.
+init-failed = ryst init failed: { $error }
+
+# ---- `ryst init -i` wizard ----
+init-wizard-title = Site setup
+init-step = step { $now } of { $total }
+init-welcome-title = What this creates
+init-welcome-body = It writes a complete site under { $path }:
+    Data: .PASSWDS (sysop + guest), .BOARDS (Test/SYSOP/vote)
+    Boards: an empty .DIR per board
+    Screens: login, logout, registration notice
+    Also: the sysop's home directory and a banner file
+   Press Enter to continue.
+init-continue = Enter to continue, q to cancel
+init-default = current / default: { $value }
+init-hint-value = Enter keeps it, type a new value, q to cancel
+init-hint-id = letters and digits only, 1-13 bytes
+init-hint-password = Enter keeps the password above (shown only once), q to cancel
+init-yes-no = y = yes, n = no, Enter keeps current, q to cancel
+init-ask-bbshome = Site data directory
+init-ask-sitename = Site name (shown on the login screen)
+init-ask-domain = Domain
+init-ask-sysop = Sysop id
+init-ask-password = Sysop password
+init-ask-banner = Banner file
+init-ask-demo = Add two demo articles?
+init-ask-force = Wipe the directory if it is not empty?
+init-summary-title = Confirm
+init-summary-line = { $key }: { $value }
+init-confirm = Enter to create, q to cancel
+init-cancelled = Cancelled; nothing was written.
+init-needs-tty = `-i` needs a terminal; in scripts use the flags (--bbshome / --sysop / --password).
+init-bad-id = "{ $value }" is not a valid id: letters and digits only, 1-13 bytes.

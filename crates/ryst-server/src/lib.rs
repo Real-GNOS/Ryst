@@ -26,6 +26,7 @@ use tokio::net::TcpListener;
 
 pub mod chatd;
 pub mod goodbye;
+pub mod init;
 pub mod register;
 pub mod session;
 pub mod welcome;
@@ -72,6 +73,9 @@ pub enum ServerError {
     /// 监听失败。
     #[error("listen: {0}")]
     Listen(#[from] std::io::Error),
+    /// 建站（`ryst init`）失败。
+    #[error("{0}")]
+    Site(String),
 }
 
 /// 运行配置（`/etc/ryst/config` 的一对一映射，全部字段可省略）。
@@ -231,8 +235,14 @@ impl Banner {
             }
         }
         let bytes = std::fs::read(&self.path).ok()?;
-        // 契约是 UTF-8；万一站点手滑存了 GBK，也别让登录页变成乱码崩溃。
-        let text = String::from_utf8_lossy(&bytes).into_owned();
+        // 老站搬过来的 banner 是 GBK（跟 `etc/Welcome` 一样），新写的可以是 UTF-8。
+        // 按 UTF-8 试、不行再按 GBK 解——绝不能拿 `from_utf8_lossy` 硬解，那会把整屏
+        // 中文变成 `��`（真 telnet 实测踩到过）。这里不用 `decode_text`：那个会顺手
+        // trim 掉行尾与文末换行，banner 的段落空行排版要靠原样的换行。
+        let text = match std::str::from_utf8(&bytes) {
+            Ok(text) => text.to_owned(),
+            Err(_) => encoding_rs::GBK.decode(&bytes).0.into_owned(),
+        };
         self.cache = Some((mtime, text));
         self.cache.as_ref().map(|(_, text)| text.as_str())
     }

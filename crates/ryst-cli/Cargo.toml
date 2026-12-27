@@ -15,5 +15,6 @@ path = "src/main.rs"
 ryst-i18n = { version = "0.1.0", path = "../ryst-i18n" }
 ryst-records = { version = "0.1.0", path = "../ryst-records" }
 ryst-server = { version = "0.1.0", path = "../ryst-server" }
+ryst-tui = { version = "0.1.0", path = "../ryst-tui" }
 tokio.workspace = true
 clap.workspace = true

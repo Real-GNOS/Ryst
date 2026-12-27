@@ -487,6 +487,7 @@ dependencies = [
  "ryst-i18n",
  "ryst-records",
  "ryst-server",
+ "ryst-tui",
  "tokio",
 ]
 

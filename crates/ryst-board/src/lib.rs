@@ -47,9 +47,15 @@ impl Site {
     }
 
     /// 读整张 `.BOARDS`：顺序就是 YTHT 的版面顺序，登录后的列表直接照它排。
+    ///
+    /// **空槽要跳过**：`.BOARDS` 是定长数组，删版之后槽位留空（`filename[0] == 0`），
+    /// 老站搬过来一定带空洞。不过滤的话列表里会冒出几行没有名字的「版面」。
     pub fn boards(&self) -> Result<Vec<BoardHeader>, RecordError> {
         let table = BoardTable::open(self.root.join(".BOARDS"))?;
-        Ok(table.iter().collect())
+        Ok(table
+            .iter()
+            .filter(|header| header.filename.first().is_some_and(|byte| *byte != 0))
+            .collect())
     }
 
     /// 按名字打开一个版面。

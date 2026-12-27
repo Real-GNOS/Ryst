@@ -210,6 +210,14 @@ M2 刻意顺延（写进未做项，不是遗漏）：编辑器区块选择/剪�
       `~/logout`（`DEF_LOGOUT` 0o400000）→ 全站 `etc/logout`，均按 `@logout@`/`@login@`
       分段、段号 `numlogins % 段数 + 1`；`$tag` 17 个变量按 cell 宽度左对齐补空格；
       等一个键后写回 `stay`/`lastlogout`——`docs/records/goodbye.md`
+- [x] **建站 `ryst init`**（`ryst_server::init::create_site`）：`.PASSWDS`（站务 + 游客）+
+      `.BOARDS`（`Test`/`SYSOP`/`vote`）+ 各版空 `.DIR` + `etc/{Welcome,Welcome2,register,logout,badname,badname0}` +
+      根 `Welcome2` + 站务 home + `/etc/ryst/banner`（存在不动）；非空目录要 `--force`，
+      代号合法性先校验（`.PASSWDS` 是 14 字节定长，超了会被静默截断）；随机口令走 `/dev/urandom`；
+      `cargo install` 装完的三条命令因此能走通；`-i` 是全屏向导（10 步、`q` 任意步取消不写盘、
+      逐行读 stdin 以便 pty 驱动、文案 22 条三语）。顺带修掉两个真 bug：
+      banner 用 `from_utf8_lossy` 解 GBK 导致登录屏整片 `��`；
+      `Site::boards()` 不过滤 `.BOARDS` 空槽导致列表多出无名版面——`docs/records/init.md`
 - [ ] 站务密码（`check_systempasswd`）、删账号（`d_user`）、开版/改版/删版
 - [ ] 站内游戏 `killer.c`（**不是封禁**，是"杀人游戏"；`station.c` 是 `bbschatd`，已由 `ryst servchat` 覆盖）
 - [ ] `ryst-ssh`：`russh` 接入，与 telnet 共用会话层
