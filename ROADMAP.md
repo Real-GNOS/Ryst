@@ -170,7 +170,10 @@ M2 刻意顺延（写进未做项，不是遗漏）：编辑器区块选择/剪�
         `/` `?` 查找（A/B/C）、`o`/`d` 加删好友（`addtooverride`/`deleteoverride`）、
         `k` 踢人（`PERM_SYSOP`，被踢会话在 200ms 轮询里自己发现并收尾）；
         选中行只在第 0 列画 `>`，版式其余 78 列不动（`docs/tui-style.md` §13）
-  - [ ] 站务菜单 `station.c`、投票（`vote.c`）、封禁（`killer.c`）
+  - [x] 站务菜单（`comm_lists.c` 的 `sysconf_cmdlist` + `xyz.c`）、封禁（`delete.c` 的 `kick_user` + `x_denylevel`）、全站广播（`wall`）——`docs/admin.md`
+- [ ] 投票（`vote.c`：`m_vote`/`x_vote`/`x_results`，落盘 `vote/<board>/{control,flag.<t>,desc.<t>,newlog.<t>,results}`）
+- [ ] 站务密码（`check_systempasswd`）、删账号（`d_user`）、开版/改版/删版
+- [ ] 站内游戏 `killer.c`（**不是封禁**，是"杀人游戏"；`station.c` 是 `bbschatd`，已由 `ryst servchat` 覆盖）
 - [ ] `ryst-ssh`：`russh` 接入，与 telnet 共用会话层
 - [ ] `ryst-http`：`axum` 只读 Web（版面列表、文章阅读）
 - [ ] 迁移工具 `ryst-migrate`：`site/bbsconfig` → `/etc/ryst/config`，旧密码哈希 → argon2 惰性升级

@@ -216,6 +216,40 @@ pub struct SessionText {
     pub userlist_search_ip: String,
     /// `askyn()` 的后缀：`（回车＝是／n＝否）`。
     pub ask_yn: String,
+    /// 站务菜单：没权限。
+    pub admin_denied: String,
+    /// 站务菜单标题。
+    pub admin_menu_title: String,
+    /// 站务菜单项（多行）。
+    pub admin_menu_body: String,
+    /// 站务菜单提示行。
+    pub admin_menu_hint: String,
+    /// 问要改谁。
+    pub admin_user_prompt: String,
+    /// 查无此人。
+    pub admin_user_missing: String,
+    /// 权限表标题。
+    pub admin_level_title: String,
+    /// 权限表正文（多行）。
+    pub admin_level_body: String,
+    /// 权限表提示行。
+    pub admin_level_hint: String,
+    /// 权限改好了。
+    pub admin_level_done: String,
+    /// 第 (6) 项不做。
+    pub admin_level_nowhere: String,
+    /// `.PASSWDS` 读写失败。
+    pub admin_level_failed: String,
+    /// 问要踢谁。
+    pub admin_kick_prompt: String,
+    /// 踢掉了。
+    pub admin_kick_done: String,
+    /// 不在线。
+    pub admin_kick_missing: String,
+    /// 问广播内容。
+    pub admin_wall_prompt: String,
+    /// 广播完了。
+    pub admin_wall_done: String,
     /// 排序方式：按代号。
     pub sort_id: String,
     /// 排序方式：按来源。
@@ -540,6 +574,23 @@ impl SessionText {
             userlist_search_nick: i18n.text("userlist-search-nick", None),
             userlist_search_ip: i18n.text("userlist-search-ip", None),
             ask_yn: i18n.text("ask-yn", None),
+            admin_denied: i18n.text("admin-denied", None),
+            admin_menu_title: i18n.text("admin-menu-title", None),
+            admin_menu_body: i18n.text("admin-menu-body", None),
+            admin_menu_hint: i18n.text("admin-menu-hint", None),
+            admin_user_prompt: i18n.text("admin-user-prompt", None),
+            admin_user_missing: i18n.text("admin-user-missing", Some(&placeholder("user"))),
+            admin_level_title: i18n.text("admin-level-title", Some(&placeholder("user"))),
+            admin_level_body: i18n.text("admin-level-body", None),
+            admin_level_hint: i18n.text("admin-level-hint", None),
+            admin_level_done: i18n.text("admin-level-done", Some(&placeholder("user"))),
+            admin_level_nowhere: i18n.text("admin-level-nowhere", None),
+            admin_level_failed: i18n.text("admin-level-failed", None),
+            admin_kick_prompt: i18n.text("admin-kick-prompt", None),
+            admin_kick_done: i18n.text("admin-kick-done", Some(&placeholder("user"))),
+            admin_kick_missing: i18n.text("admin-kick-missing", Some(&placeholder("user"))),
+            admin_wall_prompt: i18n.text("admin-wall-prompt", None),
+            admin_wall_done: i18n.text("admin-wall-done", Some(&placeholder("text"))),
             sort_id: i18n.text("sort-id", None),
             sort_ip: i18n.text("sort-ip", None),
             sort_mode: i18n.text("sort-mode", None),
@@ -809,6 +860,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
                 b'p' | b'P' if line.is_empty() => return Ok(Some(vec![b'p'])),
                 // `W` = 观看进站画面，和 `q`/`p` 一样单键生效。
                 b'W' if line.is_empty() => return Ok(Some(vec![b'W'])),
+                // `A` = 站务菜单，原版主菜单里也是单键进。
+                b'A' if line.is_empty() => return Ok(Some(vec![b'A'])),
                 b'\r' | b'\n' => {
                     self.eat_line_tail();
                     self.write_str("\r\n").await?;
@@ -1303,6 +1356,13 @@ where
         }
         if entry == "w" {
             if user_list(conn, site, text, user, talks).await? {
+                return Ok(());
+            }
+            continue;
+        }
+        // `A`：站务菜单（原版主菜单的 AdminMenu，`PERM_ADMINMENU`）。
+        if entry == "A" {
+            if admin_menu(conn, site, text, user, talks).await? {
                 return Ok(());
             }
             continue;
@@ -2960,6 +3020,8 @@ where
                 // 使用者列表的开关类键：`c` 好友模式、`a` 排序，都是单键。
                 b'c' if line.is_empty() => return Ok(ListInput::Line(vec![b'c'])),
                 b'a' if line.is_empty() => return Ok(ListInput::Line(vec![b'a'])),
+                // `A` = 站务菜单（大写，和列表排序的小写 `a` 区分）。
+                b'A' if line.is_empty() => return Ok(ListInput::Line(vec![b'A'])),
                 // `/` 向下找、`?` 向上找（`deal_key` 里也是单键）。
                 b'/' if line.is_empty() => return Ok(ListInput::Line(vec![b'/'])),
                 b'?' if line.is_empty() => return Ok(ListInput::Line(vec![b'?'])),
@@ -2982,12 +3044,20 @@ where
             Ok(Ok(None)) => return Ok(ListInput::Eof),
             Ok(Err(error)) => return Err(error),
             Err(_) => {
-                let talks = talks.lock().await;
-                if talks.kicked(userid) {
+                let mut guard = talks.lock().await;
+                if guard.kicked(userid) {
                     return Ok(ListInput::Kicked);
                 }
-                if let Some(page) = talks.pending(userid).cloned() {
+                if let Some(page) = guard.pending(userid).cloned() {
                     return Ok(ListInput::Page(page));
+                }
+                // 全站广播（`wall`）：原版是直接往 tty 印一行，这里也印一行，
+                // 只是在空闲轮询点上印，不打断正在敲的命令。
+                let walls = guard.take_walls();
+                drop(guard);
+                for body in walls {
+                    let line = format!("\r\n\x1b[1;33m※ {body}\x1b[m\r\n");
+                    conn.write_str(&line).await?;
                 }
             }
         }
@@ -3711,4 +3781,242 @@ fn idle_text(diff: i64) -> String {
     } else {
         "   ".to_owned()
     }
+}
+
+/// Fluent 的多行值里换行是原样保留的，画屏时要拆成一行行。
+fn split_lines(block: &str) -> Vec<String> {
+    block
+        .split('\n')
+        .map(|line| line.trim_end().to_owned())
+        .collect()
+}
+
+// ---------------- 站务菜单（`sysconf` 的 AdminMenu + `xyz.c`）----------------
+
+/// 站务菜单（原版菜单文件里 `ADMIN` 块那一组项，`PERM_ADMINMENU` 才能进）。
+///
+/// 原版的菜单项与键位来自 `etc/menu.ini`（`comm_lists.c` 的 `sysconf_cmdlist`
+/// 只是名字到函数指针的对照表）；Ryst 固定键位，见 `docs/admin.md`。
+///
+/// 返回 `Ok(true)` 表示自己已经被踢，调用方要结束会话。
+async fn admin_menu<S>(
+    conn: &mut Conn<S>,
+    site: &Site,
+    text: &SessionText,
+    user: &SessionUser,
+    talks: &std::sync::Arc<tokio::sync::Mutex<ryst_chat::talk::Talks>>,
+) -> io::Result<bool>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    if !ryst_admin::Perms::new(user.userlevel).admin_menu() {
+        conn.draw(std::slice::from_ref(&text.admin_denied)).await?;
+        let _ = conn.read_byte().await?;
+        return Ok(false);
+    }
+    loop {
+        talks.lock().await.touch(
+            &user.userid,
+            ryst_chat::mode::ADMIN,
+            time::OffsetDateTime::now_utc().unix_timestamp(),
+        );
+        let mut screen = vec![text.admin_menu_title.clone(), String::new()];
+        screen.extend(split_lines(&text.admin_menu_body));
+        screen.push(String::new());
+        screen.push(text.admin_menu_hint.clone());
+        conn.draw(&screen).await?;
+        let line = match read_command_paged(conn, talks, &user.userid).await? {
+            ListInput::Eof => return Ok(false),
+            ListInput::Kicked => {
+                conn.draw(std::slice::from_ref(&text.kicked_out)).await?;
+                let _ = conn.read_byte().await?;
+                return Ok(true);
+            }
+            ListInput::Line(line) => line,
+            ListInput::Page(page) => {
+                answer_page(conn, text, user, talks, &page).await?;
+                continue;
+            }
+        };
+        let input = trim(&line);
+        match input.as_slice() {
+            b"q" | b"Q" => {
+                talks.lock().await.touch(
+                    &user.userid,
+                    ryst_chat::mode::READBRD,
+                    time::OffsetDateTime::now_utc().unix_timestamp(),
+                );
+                return Ok(false);
+            }
+            b"1" => {
+                change_level(conn, site, text, user).await?;
+            }
+            b"2" => {
+                kick_by_name(conn, text, user, talks).await?;
+            }
+            b"3" => {
+                wall(conn, text, talks).await?;
+            }
+            _ => {}
+        }
+    }
+}
+
+/// 改某个使用者的权限（`xyz.c` 的 `x_denylevel()`）。
+///
+/// 原版要先过 `check_systempasswd()`；Ryst 的站务密码没做（见 ROADMAP），
+/// 门槛落在这个菜单本身要 `PERM_ADMINMENU`。
+async fn change_level<S>(
+    conn: &mut Conn<S>,
+    site: &Site,
+    text: &SessionText,
+    user: &SessionUser,
+) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    conn.draw(std::slice::from_ref(&text.admin_user_prompt))
+        .await?;
+    let Some(line) = conn.read_line(true).await? else {
+        return Ok(());
+    };
+    conn.write_str("\r\n").await?;
+    let target = String::from_utf8_lossy(&trim(&line)).into_owned();
+    if target.is_empty() {
+        return Ok(());
+    }
+    let path = site.root().join(".PASSWDS");
+    let Ok(file) = PasswdFile::open(&path) else {
+        conn.draw(std::slice::from_ref(&text.admin_level_failed))
+            .await?;
+        let _ = conn.read_byte().await?;
+        return Ok(());
+    };
+    let Some(index) = find_user(&file, target.as_bytes()) else {
+        let message = text.fill(&text.admin_user_missing, &[("user", &target)]);
+        conn.draw(&[message]).await?;
+        let _ = conn.read_byte().await?;
+        return Ok(());
+    };
+    let Ok(record) = file.get(index) else {
+        return Ok(());
+    };
+    let title = text.fill(&text.admin_level_title, &[("user", &target)]);
+    let mut screen = vec![title, String::new()];
+    screen.extend(split_lines(&text.admin_level_body));
+    screen.push(String::new());
+    screen.push(text.admin_level_hint.clone());
+    conn.draw(&screen).await?;
+    let Some(pick) = conn.read_line(true).await? else {
+        return Ok(());
+    };
+    conn.write_str("\r\n").await?;
+    let pick = String::from_utf8_lossy(&trim(&pick)).into_owned();
+    let picked = match pick.as_str() {
+        "1" => (ryst_admin::PERM_POST, false),
+        "a" | "A" => (ryst_admin::PERM_POST, true),
+        "2" => (ryst_admin::PERM_BASIC, false),
+        "b" | "B" => (ryst_admin::PERM_BASIC, true),
+        "3" => (ryst_admin::PERM_CHAT, false),
+        "c" | "C" => (ryst_admin::PERM_CHAT, true),
+        "4" => (ryst_admin::PERM_PAGE, false),
+        "d" | "D" => (ryst_admin::PERM_PAGE, true),
+        // (5) 整理个人精华区：原版用 `PERM_SPECIAL8`（bit 29），不是 `PERM_XEMPT`
+        // （那是"豁免强制阅读"）。这两个位别混。
+        "5" => (ryst_admin::PERM_SPECIAL8, true),
+        "e" | "E" => (ryst_admin::PERM_SPECIAL8, false),
+        // (7) 是 **DENY** 位：置位＝禁止，清位＝恢复。
+        "7" => (ryst_admin::PERM_DENYSIG, true),
+        "g" | "G" => (ryst_admin::PERM_DENYSIG, false),
+        // (6) 禁止发送信件在原版是 `PERM_DENYMAIL`＝2^33，塞不进 32 位
+        // `userlevel`，原版写了也会被截断。这里明确不做，见 `docs/admin.md`。
+        // (6) 原版是 `PERM_DENYMAIL`＝2^33，`userlevel` 只有 32 位，`|=` 会被
+        // 截断成 0（上游这一项从来没生效）。Ryst 的 `perms.rs` 把它映射到
+        // bit 30，所以这里能真的生效，但**老程序读到的这一位是它自己的位**，
+        // 这一点写进 `docs/records/perms.md` 的偏差表。
+        "6" => (ryst_admin::PERM_DENYMAIL, true),
+        "f" | "F" => (ryst_admin::PERM_DENYMAIL, false),
+        _ => return Ok(()),
+    };
+    let (mask, set) = picked;
+    let mut record = record;
+    record.userlevel = if set {
+        record.userlevel | mask
+    } else {
+        record.userlevel & !mask
+    };
+    let mut file = file;
+    if file.set(index, &record).is_err() || file.save().is_err() {
+        conn.draw(std::slice::from_ref(&text.admin_level_failed))
+            .await?;
+        let _ = conn.read_byte().await?;
+        return Ok(());
+    }
+    // 只改磁盘：正在线的会话拿的是登录那一刻的 `userlevel` 副本，要重新登录
+    // 才生效——原版 `x_denylevel` 也是这样（`currentuser` 是 shm 里的副本）。
+    let message = text.fill(&text.admin_level_done, &[("user", &target)]);
+    conn.draw(&[message]).await?;
+    let _ = conn.read_byte().await?;
+    let _ = user;
+    Ok(())
+}
+
+/// `KickUser`：按代号踢人（使用者列表里是按行选，这里是按名字）。
+async fn kick_by_name<S>(
+    conn: &mut Conn<S>,
+    text: &SessionText,
+    user: &SessionUser,
+    talks: &std::sync::Arc<tokio::sync::Mutex<ryst_chat::talk::Talks>>,
+) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    conn.draw(std::slice::from_ref(&text.admin_kick_prompt))
+        .await?;
+    let Some(line) = conn.read_line(true).await? else {
+        return Ok(());
+    };
+    conn.write_str("\r\n").await?;
+    let target = String::from_utf8_lossy(&trim(&line)).into_owned();
+    if target.is_empty() || target == user.userid {
+        return Ok(());
+    }
+    let done = talks.lock().await.kick(&target);
+    let message = text.fill(
+        if done {
+            &text.admin_kick_done
+        } else {
+            &text.admin_kick_missing
+        },
+        &[("user", &target)],
+    );
+    conn.draw(&[message]).await?;
+    let _ = conn.read_byte().await?;
+    Ok(())
+}
+
+/// `Announceall` / `wall`：给所有在线会话推一行。
+async fn wall<S>(
+    conn: &mut Conn<S>,
+    text: &SessionText,
+    talks: &std::sync::Arc<tokio::sync::Mutex<ryst_chat::talk::Talks>>,
+) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    conn.draw(std::slice::from_ref(&text.admin_wall_prompt))
+        .await?;
+    let Some(line) = conn.read_line(true).await? else {
+        return Ok(());
+    };
+    conn.write_str("\r\n").await?;
+    // 广播不落盘，终端发来的就是 UTF-8，别再过 GBK 解码（过一遍就成乱码）。
+    let body = String::from_utf8_lossy(&trim(&line)).into_owned();
+    if !body.is_empty() {
+        talks.lock().await.wall(&body);
+    }
+    let message = text.fill(&text.admin_wall_done, &[("text", &body)]);
+    conn.draw(&[message]).await?;
+    let _ = conn.read_byte().await?;
+    Ok(())
 }

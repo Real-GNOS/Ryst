@@ -1864,3 +1864,86 @@ async fn user_list_ops_sort_search_friend_kick() {
     // 被踢的会话自己发现并退出。
     bob.expect("请出本站").await;
 }
+
+/// 站务菜单：`A` 进菜单 → 改权限 → 广播 → 踢人；没权限的人进不去。
+#[tokio::test]
+async fn admin_menu_deny_level_wall_and_kick() {
+    let dir = tempdir("admin-menu");
+    let bbshome = fixture(&dir, 0x2345_6789, false);
+    add_user(&bbshome, b"bob", 0x1234_5678, "secret2");
+    let mut passwd = PasswdFile::open(bbshome.join(".PASSWDS")).unwrap();
+    let index = passwd.find(b"test").unwrap();
+    let mut rec = passwd.get(index).unwrap();
+    rec.userlevel |= 0o004_0000 | 0o000_0020; // PERM_ADMINMENU 里的 PERM_SYSOP + PERM_LOGINOK
+    passwd.set(index, &rec).unwrap();
+    passwd.save().unwrap();
+    drop(passwd);
+
+    let (addr, listener) = start(&dir, bbshome.clone()).await;
+    tokio::spawn(async move {
+        if let Err(error) = serve_on(listener, config_of(&dir)).await {
+            eprintln!("服务端退出：{error}");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    // 普通用户（fixture 里的 `guest` 免密登录）进菜单要被挡。
+    let mut guest = Client::connect(addr).await;
+    guest.expect("测试站").await;
+    guest.send("\r").await;
+    guest.expect("版面列表").await;
+    guest.send("A").await;
+    guest.expect("不是站务").await;
+
+    // bob 上线等着被踢。
+    let mut bob = Client::connect(addr).await;
+    bob.expect("测试站").await;
+    bob.login("bob", "secret2").await;
+    bob.expect("版面列表").await;
+
+    let mut me = Client::connect(addr).await;
+    me.expect("测试站").await;
+    me.login("test", "secret").await;
+    me.expect("版面列表").await;
+
+    // `A` → 菜单；`1` → 改权限；输 bob；`1` = 封禁发帖。
+    me.send("A").await;
+    me.expect("站务菜单").await;
+    me.send("1\r").await;
+    me.expect("欲更改的使用者帐号").await;
+    me.send("bob\r").await;
+    me.expect("的基本权限").await;
+    me.send("1\r").await;
+    me.expect("的权限已更新").await;
+    me.send(" ").await;
+
+    let passwd = PasswdFile::open(bbshome.join(".PASSWDS")).unwrap();
+    let index = passwd.find(b"bob").unwrap();
+    let bob_rec = passwd.get(index).unwrap();
+    assert_eq!(
+        bob_rec.userlevel & ryst_admin::PERM_POST,
+        0,
+        "封禁发帖没写进 .PASSWDS"
+    );
+    drop(passwd);
+
+    // 回到菜单，`2` 踢人。
+    me.expect("站务菜单").await;
+    me.send("2\r").await;
+    me.expect("要踢出站外的人").await;
+    me.send("bob\r").await;
+    me.expect("已被请出本站").await;
+    me.send(" ").await;
+    bob.expect("你已被站务请出本站").await;
+
+    // `3` 广播。
+    me.expect("站务菜单").await;
+    me.send("3\r").await;
+    me.expect("广播的内容").await;
+    me.send("关站维护\r").await;
+    me.expect("已广播").await;
+    me.send(" ").await;
+    me.expect("站务菜单").await;
+    me.send("q").await;
+    me.expect("版面列表").await;
+}

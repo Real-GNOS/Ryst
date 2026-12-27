@@ -127,6 +127,8 @@ struct Slot {
 #[derive(Default)]
 pub struct Talks {
     slots: HashMap<String, Slot>,
+    /// `Announceall`/`wall` 广播：还没被各会话取走的一行行话。
+    walls: Vec<String>,
 }
 
 impl Talks {
@@ -143,6 +145,19 @@ impl Talks {
         slot.from = from.to_owned();
         slot.lasttime = now;
         slot.pager = DEFAULT_PAGER;
+    }
+
+    /// 全站广播（`comm_lists.c` 的 `Announceall`／`xyz.c` 的 `wall`）。
+    ///
+    /// 原版是往每个会话的 tty 直接 `prints`；Ryst 里各会话各在一个任务里，
+    /// 所以改成入队，会话轮询时取走。
+    pub fn wall(&mut self, text: &str) {
+        self.walls.push(text.to_owned());
+    }
+
+    /// 取走所有待播的广播。
+    pub fn take_walls(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.walls)
     }
 
     /// 报一下“人还在、在干什么”（`w` 的空闲时间就靠这个）。

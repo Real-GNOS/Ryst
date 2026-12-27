@@ -248,3 +248,29 @@ userlist-search-id = 搜尋的 ID:
 userlist-search-nick = 搜尋的暱稱: 
 userlist-search-ip = 搜尋的來源 IP: 
 ask-yn = （回車＝是／n＝否）
+
+admin-denied = 你不是站務，不能進站務選單。按任意鍵返回
+admin-menu-title = 站務選單
+admin-menu-body = (1) 更改使用者權限（封禁／解封）
+    (2) 踢出站外
+    (3) 全站廣播
+admin-menu-hint = 1/2/3 選擇  q 返回
+admin-user-prompt = 輸入欲更改的使用者帳號: 
+admin-user-missing = 沒有 { $user } 這個使用者。按任意鍵返回
+admin-level-title = 設定使用者「{ $user }」的基本權限
+admin-level-body = (1) 封禁發表文章權利       (A) 恢復發表文章權利
+    (2) 取消基本上站權利       (B) 恢復基本上站權利
+    (3) 禁止進入聊天室         (C) 恢復進入聊天室權利
+    (4) 禁止呼叫他人聊天       (D) 恢復呼叫他人聊天權利
+    (5) 禁止整理個人精華區     (E) 恢復整理個人精華區
+    (6) 禁止發送信件           (F) 恢復發信權利（原版位寬溢出，Ryst 映射到 bit 30）
+    (7) 禁止使用簽名檔         (G) 恢復使用簽名檔權利
+admin-level-hint = 請輸入你的處理: 
+admin-level-done = { $user } 的權限已更新。按任意鍵返回
+admin-level-nowhere = 這一項在原版裡就寫不進去：PERM_DENYMAIL 是 2^33，塞不進 32 位 userlevel。按任意鍵返回
+admin-level-failed = 讀寫 .PASSWDS 失敗。按任意鍵返回
+admin-kick-prompt = 輸入要踢出站外的人: 
+admin-kick-done = { $user } 已被請出本站。按任意鍵返回
+admin-kick-missing = { $user } 不在使用者列表上。按任意鍵返回
+admin-wall-prompt = 全站廣播的內容: 
+admin-wall-done = 已廣播：{ $text }。按任意鍵返回

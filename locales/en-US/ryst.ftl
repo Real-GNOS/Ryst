@@ -250,3 +250,29 @@ userlist-search-id = ID to find:
 userlist-search-nick = Nickname to find: 
 userlist-search-ip = Source IP to find: 
 ask-yn =  (Enter = yes / n = no)
+
+admin-denied = You are not a sysop; the admin menu is closed to you. Press any key.
+admin-menu-title = Admin menu
+admin-menu-body = (1) Change a user's permissions (deny / restore)
+    (2) Kick someone off the site
+    (3) Broadcast to everyone
+admin-menu-hint = 1/2/3 to choose, q to go back
+admin-user-prompt = User id to change: 
+admin-user-missing = There is no user named { $user }. Press any key.
+admin-level-title = Basic permissions of "{ $user }"
+admin-level-body = (1) deny posting            (A) restore posting
+    (2) deny basic login           (B) restore basic login
+    (3) deny chat room             (C) restore chat room
+    (4) deny paging others         (D) restore paging
+    (5) deny digest maintenance    (E) restore digest maintenance
+    (6) deny sending mail          (F) restore mail (upstream overflows; Ryst maps it to bit 30)
+    (7) deny signature             (G) restore signature
+admin-level-hint = Your choice: 
+admin-level-done = Permissions of { $user } updated. Press any key.
+admin-level-nowhere = Upstream never could store this one: PERM_DENYMAIL is 2^33 and userlevel is 32 bits. Ryst does not implement it. Press any key.
+admin-level-failed = Could not read or write .PASSWDS. Press any key.
+admin-kick-prompt = User id to kick off the site: 
+admin-kick-done = { $user } has been kicked off. Press any key.
+admin-kick-missing = { $user } is not online. Press any key.
+admin-wall-prompt = Message to broadcast: 
+admin-wall-done = Broadcast: { $text }. Press any key.
