@@ -256,6 +256,11 @@ M2 刻意顺延（写进未做项，不是遗漏）：编辑器区块选择/剪�
       照 `delete.c:105-110`）；字段只落 filename/title/type/limitchar/ANONY，
       分区树/俱乐部/转信/1984/政治位保留原值不臆造；站务菜单 `7`/`8`/`9`
       ——`docs/records/board-admin.md`
+- [x] **显示版名**（旁挂 `boards/<名>/.ryst-display`，UTF-8 单行 ≤40 字符）：
+      `filename` 保持 ASCII（YTHT `valid_brdname` 与字节比较都靠它），`title` 保持
+      24 字节 GBK 中文名；显示优先级 `.ryst-display → title → filename`；
+      开版/改版各多一栏（回车＝不改／`-`＝清除），改名随目录 rename、删版随目录消失，
+      YTHT 原程序读不到它也读不到坏字节——`docs/records/board-display.md`
 - [ ] 站内游戏 `killer.c`（**不是封禁**，是"杀人游戏"；`station.c` 是 `bbschatd`，已由 `ryst servchat` 覆盖）
 - [ ] `ryst-ssh`：`russh` 接入，与 telnet 共用会话层
 - [ ] `ryst-http`：`axum` 只读 Web（版面列表、文章阅读）

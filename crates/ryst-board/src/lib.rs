@@ -16,6 +16,7 @@
 //! 直接给字节；显示层只做“站点编码 → UTF-8”的转换。
 
 pub mod cache;
+pub mod display;
 pub mod post;
 
 pub use cache::{BoardCache, BoardMeta, last_post};
@@ -134,6 +135,13 @@ impl Board {
     #[must_use]
     pub fn title(&self) -> String {
         decode_gbk(self.title_bytes())
+    }
+
+    /// 列表/标题里真正该显示的名字：显示版名（`boards/<名>/.ryst-display`）
+    /// → 中文名 → ASCII 名。见 [`display`]。
+    #[must_use]
+    pub fn display(&self) -> String {
+        display::label(&self.root, &self.name, &self.title())
     }
 
     /// 全部文章头，**跳过全零洞**。顺序与 `.DIR` 一致（YTHT 就是按槽位显示的）。

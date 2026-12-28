@@ -68,7 +68,12 @@ substitute_record(BOARDS, &binfo, sizeof(binfo), bid);
 | `9` | 删除讨论区 | `d_board()` |
 
 交互按 Ryst 的「一屏一问」风格重做（原版是多屏 `move()` 硬定位 + `askyn`）：
-开版问 5 栏、改版先显示现况再问 5 栏（回车＝不改）、删版一句确认。
+开版问 6 栏、改版先显示现况再问 6 栏（回车＝不改）、删版一句确认。
+
+**第 6 栏是「显示版名」**：原版没有这一项，是 Ryst 的旁挂扩展——`filename` 必须 ASCII、
+`title` 只有 24 字节 GBK，想给版面一个带符号/emoji/长名字的外显名只能另开文件
+（`boards/<名>/.ryst-display`，`*.ryst` 旁挂约定，`.BOARDS` 一个字节不动）。
+细节见 `docs/records/board-display.md`。
 
 ## 4. 实测（真 telnet）
 

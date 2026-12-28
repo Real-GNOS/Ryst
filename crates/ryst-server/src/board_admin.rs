@@ -17,6 +17,7 @@
 
 use std::path::{Path, PathBuf};
 
+use ryst_board::display;
 use ryst_records::article::BoardDir;
 use ryst_records::board::{BOARDHEADER_LEN, BoardHeader, BoardTable};
 
@@ -90,6 +91,11 @@ pub struct NewBoard<'a> {
     pub limit: u8,
     /// 匿名版。
     pub anonymous: bool,
+    /// 显示版名（任意字符，UTF-8）。`None`／空白＝不写旁挂，回落到中文名。
+    ///
+    /// 不落 `.BOARDS`：`filename` 必须 ASCII（老程序按字节比），`title` 只有 24 字节
+    /// GBK。见 [`ryst_board::display`]。
+    pub display: Option<&'a str>,
 }
 
 /// 改版要改的东西；`None` 表示这一栏不动（原版「直接按 Return 不修改此栏资讯」）。
@@ -105,6 +111,20 @@ pub struct EditBoard<'a> {
     pub limit: Option<u8>,
     /// 新匿名位。
     pub anonymous: Option<bool>,
+    /// 显示版名怎么改。
+    pub display: DisplayName<'a>,
+}
+
+/// 显示版名的三种改法（"不改" 与 "清空" 必须能分开，所以不能用 `Option<Option<_>>` 硬凑）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DisplayName<'a> {
+    /// 这一栏不动。
+    #[default]
+    Keep,
+    /// 改成这个（空白等同 [`Self::Clear`]）。
+    Set(&'a str),
+    /// 删掉旁挂文件，回落到中文名。
+    Clear,
 }
 
 fn open_table(root: &Path) -> Result<BoardTable, BoardAdminError> {
@@ -155,6 +175,14 @@ pub fn create(root: &Path, new: &NewBoard<'_>) -> Result<(), BoardAdminError> {
         return Err(BoardAdminError::Exists);
     }
     make_dirs(root, new.name)?;
+    if let Some(text) = new.display {
+        if let Err(error) = display::write(root, new.name, Some(text)) {
+            // 目录刚建，写旁挂失败就别留半成品（残留目录会让下次开版报 Exists）。
+            let _ = std::fs::remove_dir_all(board_dir(root, new.name));
+            let _ = std::fs::remove_dir_all(vote_dir(root, new.name));
+            return Err(BoardAdminError::Io(error.to_string()));
+        }
+    }
 
     let now = i32::try_from(time::OffsetDateTime::now_utc().unix_timestamp()).unwrap_or(0);
     let mut header = BoardHeader {
@@ -192,6 +220,7 @@ pub fn edit(root: &Path, name: &str, edit: &EditBoard<'_>) -> Result<(), BoardAd
         .get(index)
         .map_err(|error| BoardAdminError::Io(error.to_string()))?;
 
+    let mut current = name.to_owned();
     if let Some(new_name) = edit.name
         && new_name != name
     {
@@ -212,6 +241,15 @@ pub fn edit(root: &Path, name: &str, edit: &EditBoard<'_>) -> Result<(), BoardAd
         }
         header.filename = [0; 24];
         put_str(&mut header.filename, new_name.as_bytes());
+        // 旁挂文件在目录里，rename 已经把它带到新目录了。
+        current = new_name.to_owned();
+    }
+    match edit.display {
+        DisplayName::Keep => {}
+        DisplayName::Set(text) => display::write(root, &current, Some(text))
+            .map_err(|error| BoardAdminError::Io(error.to_string()))?,
+        DisplayName::Clear => display::write(root, &current, None)
+            .map_err(|error| BoardAdminError::Io(error.to_string()))?,
     }
     if let Some(title) = edit.title {
         header.title = [0; 24];
@@ -326,6 +364,7 @@ mod tests {
                 kind: 'b',
                 limit: 30,
                 anonymous: false,
+                display: None,
             },
         )
         .unwrap();
@@ -348,6 +387,7 @@ mod tests {
                 kind: 'b',
                 limit: 0,
                 anonymous: false,
+                display: None,
             },
         );
         assert_eq!(again, Err(BoardAdminError::Exists));
@@ -364,6 +404,7 @@ mod tests {
                 kind: 'b',
                 limit: 0,
                 anonymous: false,
+                display: None,
             },
         )
         .unwrap();
@@ -377,6 +418,7 @@ mod tests {
                 kind: Some('t'),
                 limit: Some(10),
                 anonymous: Some(true),
+                display: DisplayName::Keep,
             },
         )
         .unwrap();
@@ -403,6 +445,7 @@ mod tests {
                 kind: 'b',
                 limit: 0,
                 anonymous: false,
+                display: None,
             },
         )
         .unwrap();
@@ -430,6 +473,7 @@ mod tests {
                 kind: 'b',
                 limit: 0,
                 anonymous: false,
+                display: None,
             },
         )
         .unwrap();
@@ -447,5 +491,64 @@ mod tests {
         assert!(!tomb.contains('\u{fffd}'), "不能切出半个汉字");
         assert_eq!(header.level, ryst_admin::perms::PERM_SYSOP);
         assert_eq!(delete(&dir, "Gone", "x"), Err(BoardAdminError::NotFound));
+    }
+
+    #[test]
+    fn display_name_hangs_off_the_board_dir() {
+        let dir = site("display");
+        create(
+            &dir,
+            &NewBoard {
+                name: "Music",
+                title: &gbk("音乐版"),
+                kind: 'b',
+                limit: 0,
+                anonymous: false,
+                display: Some("🎵 音乐天地"),
+            },
+        )
+        .unwrap();
+        // `.BOARDS` 里仍然是 ASCII 名 + 24 字节 GBK 中文名，一个字节没动。
+        let header = BoardTable::open(dir.join(".BOARDS"))
+            .unwrap()
+            .get(0)
+            .unwrap();
+        assert_eq!(header.name(), b"Music");
+        assert_eq!(header.title_bytes(), gbk("音乐版"));
+        assert_eq!(display::read(&dir, "Music").as_deref(), Some("🎵 音乐天地"));
+        // 改名后旁挂跟着目录走。
+        edit(
+            &dir,
+            "Music",
+            &EditBoard {
+                name: Some("Music2"),
+                display: DisplayName::Keep,
+                ..EditBoard::default()
+            },
+        )
+        .unwrap();
+        assert!(!dir.join("boards/Music").exists());
+        assert_eq!(
+            display::read(&dir, "Music2").as_deref(),
+            Some("🎵 音乐天地")
+        );
+        // Clear 之后回落到中文名。
+        edit(
+            &dir,
+            "Music2",
+            &EditBoard {
+                display: DisplayName::Clear,
+                ..EditBoard::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(display::read(&dir, "Music2"), None);
+        assert_eq!(
+            display::label(&dir, "Music2", &ryst_board::decode_gbk(&gbk("音乐版"))),
+            "音乐版"
+        );
+        // 删版把旁挂一起带走（目录整个没了）。
+        delete(&dir, "Music2", "Picknine").unwrap();
+        assert!(!dir.join("boards/Music2").exists());
     }
 }

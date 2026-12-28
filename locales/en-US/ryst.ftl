@@ -269,6 +269,7 @@ brdnew-name = Board name (letters/digits/underscore):
 brdnew-bad-name = Illegal name: letters, digits and underscore only (<= 23 bytes).
 brdnew-exists = Error: that board already exists.
 brdnew-cn = Board title: 
+brdnew-display = Display name (any characters, up to 40, Enter uses the title): 
 brdnew-kind = Board kind (<= 4 chars, Enter for b): 
 brdnew-limit = 3-day article cap (0 uses the site default 3000): 
 brdnew-anon = Anonymous board (Y/N) [N]: 
@@ -276,9 +277,10 @@ brdnew-done = Board "{ $board }" created.
 brdedit-title = Edit a board
 brdedit-prompt = Board name: 
 brdedit-missing = No such board.
-brdedit-now = Now: name { $name } / title { $title } / kind { $kind } / cap { $limit } / anonymous { $anon }
+brdedit-now = Now: name { $name } / title { $title } / display { $display } / kind { $kind } / cap { $limit } / anonymous { $anon }
 brdedit-new-name = New board name (Enter keeps it): 
 brdedit-new-title = New board title (Enter keeps it): 
+brdedit-new-display = New display name (any characters / Enter keeps / - clears): 
 brdedit-new-kind = New kind (Enter keeps it): 
 brdedit-new-limit = New cap (Enter keeps it): 
 brdedit-new-anon = Anonymous (Y/N/Enter keeps): 
@@ -292,6 +294,7 @@ brddel-done = The board has been deleted.
 brd-cancelled = Cancelled.
 brd-yes = yes
 brd-no = no
+brd-none-display = (not set, using the title)
 deluser-title = Delete a user account
 deluser-prompt = User id to delete: 
 deluser-confirm = Really delete user "{ $user }"? (Yes, or No) [N]

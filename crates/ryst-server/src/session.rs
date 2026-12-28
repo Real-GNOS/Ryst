@@ -779,6 +779,7 @@ impl SessionText {
                 new_bad_name: i18n.text("brdnew-bad-name", None),
                 new_exists: i18n.text("brdnew-exists", None),
                 new_cn: i18n.text("brdnew-cn", None),
+                new_display: i18n.text("brdnew-display", None),
                 new_kind: i18n.text("brdnew-kind", None),
                 new_limit: i18n.text("brdnew-limit", None),
                 new_anon: i18n.text("brdnew-anon", None),
@@ -788,15 +789,19 @@ impl SessionText {
                 edit_missing: i18n.text("brdedit-missing", None),
                 edit_now: i18n.text(
                     "brdedit-now",
-                    Some(&placeholders(&["name", "title", "kind", "limit", "anon"])),
+                    Some(&placeholders(&[
+                        "name", "title", "display", "kind", "limit", "anon",
+                    ])),
                 ),
                 edit_new_name: i18n.text("brdedit-new-name", None),
                 edit_new_title: i18n.text("brdedit-new-title", None),
+                edit_new_display: i18n.text("brdedit-new-display", None),
                 edit_new_kind: i18n.text("brdedit-new-kind", None),
                 edit_new_limit: i18n.text("brdedit-new-limit", None),
                 edit_new_anon: i18n.text("brdedit-new-anon", None),
                 edit_confirm: i18n.text("brdedit-confirm", None),
                 edit_done: i18n.text("brdedit-done", None),
+                none_display: i18n.text("brd-none-display", None),
                 del_title: i18n.text("brddel-title", None),
                 del_prompt: i18n.text("brddel-prompt", None),
                 del_missing: i18n.text("brddel-missing", None),
@@ -1044,6 +1049,7 @@ fn placeholders(names: &[&'static str]) -> fluent_bundle::FluentArgs<'static> {
             "kind" => "{kind}",
             "limit" => "{limit}",
             "anon" => "{anon}",
+            "display" => "{display}",
             _ => "{value}",
         };
         args.set(*name, literal);
@@ -1372,6 +1378,8 @@ pub struct BoardAdminText {
     pub new_exists: String,
     /// 开版：问中文名。
     pub new_cn: String,
+    /// 开版：问显示版名（任意字符）。
+    pub new_display: String,
     /// 开版：问分类。
     pub new_kind: String,
     /// 开版：问旧文上限。
@@ -1392,6 +1400,8 @@ pub struct BoardAdminText {
     pub edit_new_name: String,
     /// 改版：问新中文名。
     pub edit_new_title: String,
+    /// 改版：问新显示版名。
+    pub edit_new_display: String,
     /// 改版：问新分类。
     pub edit_new_kind: String,
     /// 改版：问新上限。
@@ -1402,6 +1412,8 @@ pub struct BoardAdminText {
     pub edit_confirm: String,
     /// 改版：改完了。
     pub edit_done: String,
+    /// 改版：显示名没设时的占位（`brd-none-display`）。
+    pub none_display: String,
     /// 删版：标题。
     pub del_title: String,
     /// 删版：问名称。
@@ -1947,9 +1959,17 @@ where
             .iter()
             .map(|header| String::from_utf8_lossy(header.name()).into_owned())
             .collect();
+        // 显示版名（`boards/<名>/.ryst-display`）优先，没有才用中文名，再没有用 ASCII 名。
         let titles: Vec<String> = boards
             .iter()
-            .map(|header| ryst_board::decode_gbk(header.title_bytes()))
+            .zip(names.iter())
+            .map(|(header, name)| {
+                ryst_board::display::label(
+                    site.root(),
+                    name,
+                    &ryst_board::decode_gbk(header.title_bytes()),
+                )
+            })
             .collect();
         let mut lines = vec![
             if user.guest {
@@ -2110,7 +2130,7 @@ where
             return Ok(());
         }
     };
-    let title = board.title();
+    let title = board.display();
     let mut page = 0usize;
     loop {
         if articles.is_empty() {
@@ -5727,6 +5747,10 @@ where
         let _ = conn.read_byte().await?;
         return Ok(());
     }
+    // 显示版名：任意字符，回车＝不写旁挂、直接用中文名（保留老站习惯）。
+    ask_screen(conn, &head, &b.new_display).await?;
+    let display_line = read_answer(conn).await?.unwrap_or_default();
+    let display_name = (!display_line.trim().is_empty()).then_some(display_line.as_str());
     ask_screen(conn, &head, &b.new_kind).await?;
     let kind_line = read_answer(conn).await?.unwrap_or_default();
     let kind = kind_line
@@ -5752,6 +5776,7 @@ where
             kind,
             limit,
             anonymous,
+            display: display_name,
         },
     ) {
         Ok(()) => text.fill(&b.new_done, &[("board", &chosen)]),
@@ -5794,7 +5819,10 @@ where
         let _ = conn.read_byte().await?;
         return Ok(());
     };
+    let name_now = String::from_utf8_lossy(header.name()).into_owned();
     let title_now = ryst_board::decode_gbk(header.title_bytes());
+    let display_now =
+        ryst_board::display::read(site.root(), &name_now).unwrap_or_else(|| b.none_display.clone());
     let anon_now = if header.flag & crate::board_admin::flags::ANONY != 0 {
         b.yes.clone()
     } else {
@@ -5811,6 +5839,7 @@ where
             &[
                 ("name", &name),
                 ("title", &title_now),
+                ("display", &display_now),
                 ("kind", &header.kind().to_string()),
                 ("limit", &limit_now),
                 ("anon", &anon_now),
@@ -5823,6 +5852,9 @@ where
         return Ok(());
     };
     let Some(new_title) = ask_option(conn, &head, &b.edit_new_title).await? else {
+        return Ok(());
+    };
+    let Some(new_display) = ask_option(conn, &head, &b.edit_new_display).await? else {
         return Ok(());
     };
     let Some(new_kind) = ask_option(conn, &head, &b.edit_new_kind).await? else {
@@ -5856,6 +5888,17 @@ where
             Some('y' | 'Y') => Some(true),
             Some('n' | 'N') => Some(false),
             _ => None,
+        },
+        // 回车＝不改；`-`＝清掉旁挂、回落到中文名；其余＝设成这串。
+        display: {
+            let trimmed = new_display.trim();
+            if trimmed.is_empty() {
+                crate::board_admin::DisplayName::Keep
+            } else if trimmed == "-" {
+                crate::board_admin::DisplayName::Clear
+            } else {
+                crate::board_admin::DisplayName::Set(new_display.as_str())
+            }
         },
     };
     let message = match crate::board_admin::edit(site.root(), &name, &edit) {
